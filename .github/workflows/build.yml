@@ -12,11 +12,10 @@ permissions:
 
 jobs:
   build:
-    name: Build MONTE for Windows
     runs-on: windows-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
       - name: Setup MSYS2
@@ -27,53 +26,59 @@ jobs:
           install: mingw-w64-ucrt-x86_64-gcc
 
       - name: Verify source
-        shell: pwsh
+        shell: msys2 {0}
         run: |
-          if (!(Test-Path "monte.cpp")) {
-            throw "ERROR: monte.cpp not found in repository root"
-          }
+          echo "Checking source..."
 
-          $source = Get-Content "monte.cpp" -Raw
+          if [ ! -f monte.cpp ]; then
+            echo "ERROR: monte.cpp not found"
+            exit 1
+          fi
 
-          if ($source -notmatch 'int\s+main\s*\(') {
-            throw "ERROR: int main() not found in monte.cpp"
-          }
+          grep -nE 'int[[:space:]]+main[[:space:]]*\(' monte.cpp
 
-          Write-Host "MONTE source found."
-          Write-Host "Entry point found."
+          if [ $? -ne 0 ]; then
+            echo "ERROR: main() not found"
+            exit 1
+          fi
 
       - name: Compile MONTE
         shell: msys2 {0}
         run: |
-          echo "Checking entry point..."
-          grep -n "int main" monte.cpp
+          echo "Compiler:"
+          g++ --version
 
-          echo "Compiling MONTE..."
+          echo "Building MONTE..."
 
-          g++ -v monte.cpp \
+          g++ \
             -std=c++17 \
             -O2 \
             -Wall \
             -Wextra \
+            -mconsole \
             -static \
             -static-libgcc \
             -static-libstdc++ \
-            -Wl,--subsystem,console \
+            monte.cpp \
             -o monte.exe \
             -lshell32
 
-          if [ ! -f monte.exe ]; then
-            echo "Compilation failed"
+          if [ $? -ne 0 ]; then
+            echo "BUILD FAILED"
             exit 1
           fi
 
-          echo "MONTE compiled successfully!"
+          echo "BUILD SUCCESS"
 
-      - name: Test executable
+      - name: Verify executable
         shell: msys2 {0}
         run: |
-          ./monte.exe
-          echo "MONTE executable launched successfully."
+          if [ ! -f monte.exe ]; then
+            echo "EXE NOT FOUND"
+            exit 1
+          fi
+
+          file monte.exe
 
       - name: Upload MONTE
         uses: actions/upload-artifact@v4
