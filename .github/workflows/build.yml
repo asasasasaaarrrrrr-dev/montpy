@@ -26,74 +26,67 @@ jobs:
           update: true
           install: mingw-w64-ucrt-x86_64-gcc
 
-      - name: Prepare log
+      - name: Prepare logs
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path logs | Out-Null
           "MONTE BUILD LOG" | Out-File logs/build.log
-          "Date: $(Get-Date)" | Out-File logs/build.log -Append
 
-      - name: Compile and diagnose
+      - name: Compile MONTE
         shell: msys2 {0}
         run: |
-          set -o pipefail
-
           LOG="logs/build.log"
 
-          echo "" | tee -a "$LOG"
-          echo "===== SYSTEM =====" | tee -a "$LOG"
-          pwd | tee -a "$LOG"
-          g++ --version 2>&1 | tee -a "$LOG"
+          echo "===== COMPILER =====" >> "$LOG"
+          g++ --version >> "$LOG" 2>&1
 
-          echo "" | tee -a "$LOG"
-          echo "===== SOURCE CHECK =====" | tee -a "$LOG"
+          echo "===== ENTRY POINT =====" >> "$LOG"
+          nm -C monte.o >> "$LOG" 2>&1 || true
+
+          echo "===== BUILD =====" >> "$LOG"
 
           if [ ! -f monte.cpp ]; then
-            echo "ERROR: monte.cpp not found" | tee -a "$LOG"
+            echo "ERROR: monte.cpp not found" >> "$LOG"
+            tail -n 100 "$LOG"
             exit 1
           fi
 
-          grep -nE 'int[[:space:]]+main[[:space:]]*\(' monte.cpp 2>&1 | tee -a "$LOG"
+          if ! grep -Eq 'wmain[[:space:]]*\(' monte.cpp; then
+            echo "WARNING: wmain declaration not found in source text" >> "$LOG"
+          fi
 
-          echo "" | tee -a "$LOG"
-          echo "===== COMPILING OBJECT =====" | tee -a "$LOG"
+          if ! g++ monte.cpp \
+            -std=c++17 \
+            -O2 \
+            -Wall \
+            -Wextra \
+            -municode \
+            -mconsole \
+            -static \
+            -static-libgcc \
+            -static-libstdc++ \
+            -o monte.exe \
+            -lshell32 >> "$LOG" 2>&1; then
 
-          if ! g++ -std=c++17 -O0 -Wall -Wextra -c monte.cpp -o monte.o 2>&1 | tee -a "$LOG"; then
-            echo "ERROR: C++ compilation failed" | tee -a "$LOG"
+            echo "===== BUILD FAILED =====" >> "$LOG"
+            tail -n 100 "$LOG"
             exit 1
           fi
 
-          echo "" | tee -a "$LOG"
-          echo "===== CHECKING MAIN SYMBOL =====" | tee -a "$LOG"
+          echo "===== BUILD SUCCESS =====" >> "$LOG"
+          ls -lh monte.exe >> "$LOG"
 
-          nm -C monte.o 2>&1 | tee -a "$LOG"
+          cat "$LOG"
 
-          if ! nm monte.o | grep -Eq '[[:space:]]T[[:space:]]main$'; then
-            echo "ERROR: main() is missing from monte.o" | tee -a "$LOG"
-            exit 1
-          fi
-
-          echo "" | tee -a "$LOG"
-          echo "===== LINKING EXECUTABLE =====" | tee -a "$LOG"
-
-          if ! g++ -mconsole -static -static-libgcc -static-libstdc++ \
-            monte.o -o monte.exe -lshell32 2>&1 | tee -a "$LOG"; then
-            echo "ERROR: Linking failed" | tee -a "$LOG"
-            exit 1
-          fi
-
-          echo "" | tee -a "$LOG"
-          echo "===== BUILD SUCCESS =====" | tee -a "$LOG"
-          ls -lh monte.exe | tee -a "$LOG"
-
-      - name: Upload MONTE executable
+      - name: Upload MONTE
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: MONTE-Windows-x64
           path: monte.exe
+          if-no-files-found: error
 
-      - name: Upload diagnostic log
+      - name: Upload full build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
