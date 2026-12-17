@@ -12,32 +12,12 @@ permissions:
 
 jobs:
   build:
-    name: Compile MONTE
+    name: Build MONTE for Windows
     runs-on: windows-latest
 
     steps:
-      - name: Download repository
+      - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Show source information
-        shell: pwsh
-        run: |
-          Write-Host "BRANCH:"
-          git branch --show-current
-
-          Write-Host "COMMIT:"
-          git rev-parse --short HEAD
-
-          Write-Host "MONTE FILES:"
-          Get-ChildItem -Path . -Filter monte.cpp -Recurse |
-            ForEach-Object { Write-Host $_.FullName }
-
-          if (!(Test-Path "monte.cpp")) {
-            throw "monte.cpp was not found in repository root"
-          }
-
-          Write-Host "PARSER SIGNATURES:"
-          Select-String -Path "monte.cpp" -Pattern "bool match|consume\(TokenType"
 
       - name: Setup MSYS2
         uses: msys2/setup-msys2@v2
@@ -45,6 +25,22 @@ jobs:
           msystem: UCRT64
           update: true
           install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: Verify source
+        shell: pwsh
+        run: |
+          if (!(Test-Path "monte.cpp")) {
+            throw "ERROR: monte.cpp not found in repository root"
+          }
+
+          $source = Get-Content "monte.cpp" -Raw
+
+          if ($source -notmatch 'int\s+main\s*\(') {
+            throw "ERROR: int main() not found in monte.cpp"
+          }
+
+          Write-Host "MONTE source found."
+          Write-Host "Entry point int main() found."
 
       - name: Compile MONTE
         shell: msys2 {0}
@@ -54,16 +50,23 @@ jobs:
             -O2 \
             -Wall \
             -Wextra \
+            -mconsole \
             -static \
             -static-libgcc \
             -static-libstdc++ \
             -o monte.exe \
             -lshell32
 
+          if [ ! -f monte.exe ]; then
+            echo "ERROR: monte.exe was not created"
+            exit 1
+          fi
+
       - name: Test executable
         shell: msys2 {0}
         run: |
           ./monte.exe
+          echo "MONTE executable launched successfully."
 
       - name: Upload MONTE
         uses: actions/upload-artifact@v4
