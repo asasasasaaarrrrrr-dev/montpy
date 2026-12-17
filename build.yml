@@ -1,0 +1,38 @@
+name: MONTE Windows Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Download source
+        uses: actions/checkout@v4
+
+      - name: Setup MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: mingw-w64-ucrt-x86_64-gcc
+
+      - name: Compile MONTE
+        shell: msys2 {0}
+        run: g++ src/monte.cpp -std=c++17 -O2 -static -o monte.exe
+
+      - name: Prepare package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item monte.exe dist/
+          Copy-Item install.bat dist/
+          Copy-Item examples/hello.мтх dist/
+
+      - name: Upload MONTE
+        uses: actions/upload-artifact@v4
+        with:
+          name: MONTE-Windows
+          path: dist/
