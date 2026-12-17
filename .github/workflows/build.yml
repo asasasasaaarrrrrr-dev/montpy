@@ -14,7 +14,7 @@ jobs:
       - name: Download source
         uses: actions/checkout@v4
 
-      - name: Setup MSYS2 with raylib
+      - name: Setup MSYS2
         uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
@@ -22,6 +22,7 @@ jobs:
           install: >-
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-raylib
+            mingw-w64-ucrt-x86_64-glfw
 
       - name: Compile MONTE
         shell: msys2 {0}
@@ -31,12 +32,18 @@ jobs:
           g++ monte.cpp \
             -std=c++17 \
             -O2 \
-            -static \
             -o dist/monte.exe \
             -lraylib \
+            -lglfw3 \
             -lopengl32 \
             -lgdi32 \
             -lwinmm
+
+      - name: Copy runtime libraries
+        shell: msys2 {0}
+        run: |
+          cp /ucrt64/bin/glfw3.dll dist/
+          cp /ucrt64/bin/libwinpthread-1.dll dist/ || true
 
       - name: Create game
         shell: pwsh
