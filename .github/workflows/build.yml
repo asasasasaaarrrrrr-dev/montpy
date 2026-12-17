@@ -40,27 +40,34 @@ jobs:
           }
 
           Write-Host "MONTE source found."
-          Write-Host "Entry point int main() found."
+          Write-Host "Entry point found."
 
       - name: Compile MONTE
         shell: msys2 {0}
         run: |
-          g++ monte.cpp \
+          echo "Checking entry point..."
+          grep -n "int main" monte.cpp
+
+          echo "Compiling MONTE..."
+
+          g++ -v monte.cpp \
             -std=c++17 \
             -O2 \
             -Wall \
             -Wextra \
-            -mconsole \
             -static \
             -static-libgcc \
             -static-libstdc++ \
+            -Wl,--subsystem,console \
             -o monte.exe \
             -lshell32
 
           if [ ! -f monte.exe ]; then
-            echo "ERROR: monte.exe was not created"
+            echo "Compilation failed"
             exit 1
           fi
+
+          echo "MONTE compiled successfully!"
 
       - name: Test executable
         shell: msys2 {0}
@@ -73,3 +80,4 @@ jobs:
         with:
           name: MONTE-Windows-x64
           path: monte.exe
+          if-no-files-found: error
