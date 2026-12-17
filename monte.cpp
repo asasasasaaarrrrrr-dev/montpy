@@ -1,4 +1,8 @@
 
+#define WIN32_LEAN_AND_MEAN
+#define NOGDI
+#define NOUSER
+
 #include "raylib.h"
 
 #include <iostream>
@@ -116,6 +120,7 @@ private:
 
                 if (action == "создать") {
                     std::getline(input, title);
+
                     if (!title.empty() && title.front() == ' ')
                         title.erase(0, 1);
 
@@ -197,20 +202,17 @@ private:
         if (won)
             return;
 
-        // Захват мыши
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
             !mouseCaptured) {
             mouseCaptured = true;
             DisableCursor();
         }
 
-        // Освобождение мыши
         if (IsKeyPressed(KEY_ESCAPE)) {
             mouseCaptured = false;
             EnableCursor();
         }
 
-        // Вращение камеры мышью
         if (mouseCaptured) {
             Vector2 mouse = GetMouseDelta();
 
@@ -221,7 +223,6 @@ private:
             if (pitch > 85) pitch = 85;
         }
 
-        // WASD
         float moveX = 0;
         float moveZ = 0;
 
@@ -254,13 +255,11 @@ private:
         player.x += dx * currentSpeed * dt;
         player.z += dz * currentSpeed * dt;
 
-        // Прыжок
         if (IsKeyPressed(KEY_SPACE) && grounded) {
             velocity.y = jumpPower;
             grounded = false;
         }
 
-        // Гравитация
         float oldBottom = player.y - playerSize / 2;
 
         velocity.y -= 22.0f * dt;
@@ -268,7 +267,6 @@ private:
 
         grounded = false;
 
-        // Столкновение с платформами
         if (velocity.y <= 0) {
             for (const Block& p : platforms) {
                 float top = p.position.y + p.size.y / 2;
@@ -291,7 +289,6 @@ private:
                 if (insideX && insideZ &&
                     oldBottom >= top - 0.08f &&
                     bottom <= top) {
-
                     player.y = top + playerSize / 2;
                     velocity.y = 0;
                     grounded = true;
@@ -299,7 +296,6 @@ private:
             }
         }
 
-        // Опасные блоки
         for (const Block& h : hazards) {
             if (intersects(
                 player,
@@ -312,7 +308,6 @@ private:
             }
         }
 
-        // Финиш
         if (intersects(
             player,
             {playerSize, playerSize, playerSize},
@@ -324,18 +319,12 @@ private:
             EnableCursor();
         }
 
-        // Падение
-        if (player.y < -15) {
+        if (player.y < -15)
             resetPlayer();
-        }
     }
 
     void drawWorld() {
-        DrawPlane(
-            {0, -2, 0},
-            {100, 100},
-            DARKGRAY
-        );
+        DrawPlane({0, -2, 0}, {100, 100}, DARKGRAY);
 
         for (const Block& p : platforms) {
             DrawCubeV(p.position, p.size, GREEN);
@@ -351,12 +340,23 @@ private:
         DrawCubeWiresV(finish.position, finish.size, ORANGE);
     }
 
+    void drawText(const char* text, int x, int y,
+                  float size, Color color) {
+        DrawTextEx(
+            GetFontDefault(),
+            text,
+            {(float)x, (float)y},
+            size,
+            1.0f,
+            color
+        );
+    }
+
     void gameLoop() {
         InitWindow(1280, 720, title.c_str());
 
         SetTargetFPS(60);
         SetExitKey(KEY_NULL);
-
         EnableCursor();
 
         Camera3D camera = {};
@@ -377,7 +377,6 @@ private:
             float yawRad = yaw * DEG2RAD;
             float pitchRad = pitch * DEG2RAD;
 
-            // Камера от первого лица
             camera.position = {
                 player.x,
                 player.y + 0.35f,
@@ -397,14 +396,18 @@ private:
             drawWorld();
             EndMode3D();
 
-            DrawText(title.c_str(), 20, 20, 28, WHITE);
-            DrawText("WASD - MOVE", 20, 60, 18, LIGHTGRAY);
-            DrawText("SPACE - JUMP", 20, 85, 18, LIGHTGRAY);
-            DrawText("SHIFT - SPRINT", 20, 110, 18, LIGHTGRAY);
+            drawText(title.c_str(), 20, 20, 28, WHITE);
+            drawText("WASD - MOVE", 20, 60, 18, LIGHTGRAY);
+            drawText("SPACE - JUMP", 20, 85, 18, LIGHTGRAY);
+            drawText("SHIFT - SPRINT", 20, 110, 18, LIGHTGRAY);
 
-            DrawText(
+            DrawTextEx(
+                GetFontDefault(),
                 TextFormat("FALLS: %i", deaths),
-                20, 145, 20, YELLOW
+                {20, 145},
+                20,
+                1,
+                YELLOW
             );
 
             if (!mouseCaptured && !won) {
@@ -413,21 +416,14 @@ private:
                     {0, 0, 0, 180}
                 );
 
-                DrawText(
+                drawText(
                     "CLICK TO CAPTURE MOUSE",
                     430, 337, 25, WHITE
                 );
             }
 
-            // Прицел
-            DrawLine(
-                632, 360, 648, 360,
-                WHITE
-            );
-            DrawLine(
-                640, 352, 640, 368,
-                WHITE
-            );
+            DrawLine(632, 360, 648, 360, WHITE);
+            DrawLine(640, 352, 640, 368, WHITE);
 
             if (won) {
                 DrawRectangle(
@@ -435,12 +431,12 @@ private:
                     {0, 0, 0, 170}
                 );
 
-                DrawText(
+                drawText(
                     "LEVEL COMPLETE!",
                     350, 280, 55, GOLD
                 );
 
-                DrawText(
+                drawText(
                     "Press ESC to release mouse",
                     420, 355, 25, WHITE
                 );
