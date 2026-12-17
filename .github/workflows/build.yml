@@ -29,10 +29,24 @@ jobs:
       - name: Prepare release
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
           Copy-Item monte.exe dist/
           Copy-Item install.bat dist/
-          Copy-Item hello.mtx dist/
+
+          @'
+          пиши "Привет, мир!"
+          пиши "Это мой первый язык MONTE!"
+
+          имя = "Montex"
+          пиши имя
+
+          если имя == "Montex" {
+              пиши "Добро пожаловать!"
+          } иначе {
+              пиши "Привет!"
+          }
+          '@ | Set-Content -Encoding utf8 dist/hello.mtx
 
       - name: Upload MONTE
         uses: actions/upload-artifact@v4
