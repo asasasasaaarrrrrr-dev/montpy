@@ -24,7 +24,7 @@ jobs:
       - name: Compile MONTE
         shell: msys2 {0}
         run: |
-          g++ src/monte.cpp -std=c++17 -O2 -static -o monte.exe
+          g++ monte.cpp -std=c++17 -O2 -static -o monte.exe
 
       - name: Prepare release
         shell: pwsh
@@ -32,7 +32,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist
           Copy-Item monte.exe dist/
           Copy-Item install.bat dist/
-          Copy-Item examples/hello.мтх dist/
+          Copy-Item hello.mtx dist/
 
       - name: Upload MONTE
         uses: actions/upload-artifact@v4
