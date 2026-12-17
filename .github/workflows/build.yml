@@ -3,7 +3,8 @@ name: Build MONTE
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -11,6 +12,7 @@ permissions:
 
 jobs:
   build:
+    name: Build MONTE for Windows
     runs-on: windows-latest
 
     steps:
@@ -24,36 +26,77 @@ jobs:
           update: true
           install: mingw-w64-ucrt-x86_64-gcc
 
-      - name: Check source
+      - name: Prepare log
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path logs | Out-Null
+          "MONTE BUILD LOG" | Out-File logs/build.log
+          "Date: $(Get-Date)" | Out-File logs/build.log -Append
+
+      - name: Compile and diagnose
         shell: msys2 {0}
         run: |
-          echo "=== SOURCE ==="
-          pwd
-          ls -la
-          grep -n "main" monte.cpp
+          set -o pipefail
 
-      - name: Compile object
-        shell: msys2 {0}
-        run: |
-          g++ -std=c++17 -O0 -c monte.cpp -o monte.o
+          LOG="logs/build.log"
 
-          if [ $? -ne 0 ]; then
-            echo "SOURCE COMPILATION FAILED"
+          echo "" | tee -a "$LOG"
+          echo "===== SYSTEM =====" | tee -a "$LOG"
+          pwd | tee -a "$LOG"
+          g++ --version 2>&1 | tee -a "$LOG"
+
+          echo "" | tee -a "$LOG"
+          echo "===== SOURCE CHECK =====" | tee -a "$LOG"
+
+          if [ ! -f monte.cpp ]; then
+            echo "ERROR: monte.cpp not found" | tee -a "$LOG"
             exit 1
           fi
 
-          echo "=== MAIN SYMBOL ==="
-          nm -C monte.o | grep -E '[[:space:]]main$' || true
+          grep -nE 'int[[:space:]]+main[[:space:]]*\(' monte.cpp 2>&1 | tee -a "$LOG"
 
-      - name: Link executable
-        shell: msys2 {0}
-        run: |
-          g++ -mconsole -static -static-libgcc -static-libstdc++ \
-            monte.o -o monte.exe -lshell32
+          echo "" | tee -a "$LOG"
+          echo "===== COMPILING OBJECT =====" | tee -a "$LOG"
 
-      - name: Upload
+          if ! g++ -std=c++17 -O0 -Wall -Wextra -c monte.cpp -o monte.o 2>&1 | tee -a "$LOG"; then
+            echo "ERROR: C++ compilation failed" | tee -a "$LOG"
+            exit 1
+          fi
+
+          echo "" | tee -a "$LOG"
+          echo "===== CHECKING MAIN SYMBOL =====" | tee -a "$LOG"
+
+          nm -C monte.o 2>&1 | tee -a "$LOG"
+
+          if ! nm monte.o | grep -Eq '[[:space:]]T[[:space:]]main$'; then
+            echo "ERROR: main() is missing from monte.o" | tee -a "$LOG"
+            exit 1
+          fi
+
+          echo "" | tee -a "$LOG"
+          echo "===== LINKING EXECUTABLE =====" | tee -a "$LOG"
+
+          if ! g++ -mconsole -static -static-libgcc -static-libstdc++ \
+            monte.o -o monte.exe -lshell32 2>&1 | tee -a "$LOG"; then
+            echo "ERROR: Linking failed" | tee -a "$LOG"
+            exit 1
+          fi
+
+          echo "" | tee -a "$LOG"
+          echo "===== BUILD SUCCESS =====" | tee -a "$LOG"
+          ls -lh monte.exe | tee -a "$LOG"
+
+      - name: Upload MONTE executable
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: MONTE-Windows-x64
           path: monte.exe
-          if-no-files-found: error
+
+      - name: Upload diagnostic log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MONTE-BUILD-LOG
+          path: logs/build.log
+          if-no-files-found: warn
