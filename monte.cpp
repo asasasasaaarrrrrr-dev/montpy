@@ -1,10 +1,10 @@
 
-// MONTE v0.4 — интерпретатор языка MONTE
+// MONTE v0.5 — интерпретатор языка MONTE
 // C++17, Windows.
-// Файлы, изображения, переменные, функции, циклы, списки.
+// Переменные, функции, циклы, списки, файлы, изображения, импорт.
 //
-// Сборка:
-// g++ monte.cpp -std=c++17 -O2 -o monte.exe -lshell32
+// Сборка MSYS2 UCRT64:
+// g++ monte.cpp -std=c++17 -O2 -Wall -Wextra -static -static-libgcc -static-libstdc++ -o monte.exe -lshell32
 
 #include <iostream>
 #include <fstream>
@@ -20,6 +20,9 @@
 #include <cmath>
 #include <utility>
 #include <cstdint>
+#include <set>
+#include <algorithm>
+#include <limits>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -37,12 +40,14 @@ namespace fs = std::filesystem;
 
 struct MonteError : std::runtime_error {
     int line;
+
     MonteError(int l, const std::string& message)
         : std::runtime_error(message), line(l) {}
 };
 
 static std::string errorText(const MonteError& e) {
-    return "MONTE: строка " + std::to_string(e.line) + ": " + e.what();
+    return "MONTE: строка " + std::to_string(e.line) +
+           ": " + e.what();
 }
 
 // ============================================================
@@ -52,8 +57,13 @@ static std::string errorText(const MonteError& e) {
 struct Value {
     using List = std::vector<Value>;
 
-    std::variant<std::monostate, double, std::string, bool,
-                 std::shared_ptr<List>> data;
+    std::variant<
+        std::monostate,
+        double,
+        std::string,
+        bool,
+        std::shared_ptr<List>
+    > data;
 
     Value() : data(std::monostate{}) {}
     Value(double v) : data(v) {}
@@ -86,11 +96,13 @@ struct Value {
     double number(int line = 0) const {
         if (isNumber()) return std::get<double>(data);
         if (isBool()) return std::get<bool>(data) ? 1.0 : 0.0;
+
         throw MonteError(line, "ожидалось число");
     }
 
     std::string string() const {
-        if (isString()) return std::get<std::string>(data);
+        if (isString())
+            return std::get<std::string>(data);
 
         if (isNumber()) {
             std::ostringstream out;
@@ -101,11 +113,13 @@ struct Value {
         if (isBool())
             return std::get<bool>(data) ? "да" : "нет";
 
-        if (isNull()) return "пусто";
+        if (isNull())
+            return "пусто";
 
         if (isList()) {
             std::string result = "[";
-            const auto& list = *std::get<std::shared_ptr<List>>(data);
+            const auto& list =
+                *std::get<std::shared_ptr<List>>(data);
 
             for (size_t i = 0; i < list.size(); ++i) {
                 if (i) result += ", ";
@@ -123,8 +137,10 @@ struct Value {
         if (isBool()) return std::get<bool>(data);
         if (isNumber()) return std::get<double>(data) != 0.0;
         if (isString()) return !std::get<std::string>(data).empty();
+
         if (isList())
             return !std::get<std::shared_ptr<List>>(data)->empty();
+
         return false;
     }
 };
@@ -133,7 +149,7 @@ struct Value {
 // ЛЕКСЕР
 // ============================================================
 
-enum class TokenType {
+enum class MonteTokenType {
     End, Newline, Identifier, Number, String,
     LeftParen, RightParen, LeftBrace, RightBrace,
     LeftBracket, RightBracket,
@@ -145,7 +161,7 @@ enum class TokenType {
 };
 
 struct Token {
-    TokenType type;
+    MonteTokenType type;
     std::string text;
     int line;
 };
@@ -179,8 +195,12 @@ class Lexer {
         return std::isalnum(c) || c == '_' || c >= 128;
     }
 
-    void add(std::vector<Token>& out, TokenType type,
-             const std::string& text, int tokenLine) {
+    void add(
+        std::vector<Token>& out,
+        MonteTokenType type,
+        const std::string& text,
+        int tokenLine
+    ) {
         out.push_back({type, text, tokenLine});
     }
 
@@ -197,18 +217,22 @@ public:
                 continue;
 
             if (c == '\n') {
-                add(tokens, TokenType::Newline, "\\n", line++);
+                add(tokens, MonteTokenType::Newline, "\\n", line++);
                 continue;
             }
 
             if (c == '#') {
-                while (peek() != '\n' && peek() != '\0') advance();
+                while (peek() != '\n' && peek() != '\0')
+                    advance();
                 continue;
             }
 
             if (c == '/' && peek() == '/') {
                 advance();
-                while (peek() != '\n' && peek() != '\0') advance();
+
+                while (peek() != '\n' && peek() != '\0')
+                    advance();
+
                 continue;
             }
 
@@ -226,9 +250,13 @@ public:
                         break;
                     }
 
-                    if (ch == '\n') ++line;
+                    if (ch == '\n')
+                        ++line;
 
                     if (ch == '\\') {
+                        if (peek() == '\0')
+                            break;
+
                         char escaped = advance();
 
                         switch (escaped) {
@@ -244,18 +272,22 @@ public:
                 }
 
                 if (!closed)
-                    throw MonteError(tokenLine,
-                        "строка не закрыта кавычкой");
+                    throw MonteError(
+                        tokenLine,
+                        "строка не закрыта кавычкой"
+                    );
 
-                add(tokens, TokenType::String, value, tokenLine);
+                add(tokens, MonteTokenType::String, value, tokenLine);
                 continue;
             }
 
             if (std::isdigit(static_cast<unsigned char>(c))) {
                 std::string number(1, c);
 
-                while (std::isdigit(static_cast<unsigned char>(peek())) ||
+                while (std::isdigit(
+                           static_cast<unsigned char>(peek())) ||
                        peek() == '.') {
+
                     if (peek() == '.' &&
                         number.find('.') != std::string::npos)
                         break;
@@ -263,7 +295,7 @@ public:
                     number += advance();
                 }
 
-                add(tokens, TokenType::Number, number, tokenLine);
+                add(tokens, MonteTokenType::Number, number, tokenLine);
                 continue;
             }
 
@@ -276,70 +308,84 @@ public:
                 }
 
                 if (word == "и")
-                    add(tokens, TokenType::And, word, tokenLine);
+                    add(tokens, MonteTokenType::And, word, tokenLine);
                 else if (word == "или")
-                    add(tokens, TokenType::Or, word, tokenLine);
+                    add(tokens, MonteTokenType::Or, word, tokenLine);
                 else if (word == "не")
-                    add(tokens, TokenType::Bang, word, tokenLine);
+                    add(tokens, MonteTokenType::Bang, word, tokenLine);
                 else
-                    add(tokens, TokenType::Identifier, word, tokenLine);
+                    add(tokens, MonteTokenType::Identifier, word, tokenLine);
 
                 continue;
             }
 
             switch (c) {
-                case '(': add(tokens, TokenType::LeftParen, "(", tokenLine); break;
-                case ')': add(tokens, TokenType::RightParen, ")", tokenLine); break;
-                case '{': add(tokens, TokenType::LeftBrace, "{", tokenLine); break;
-                case '}': add(tokens, TokenType::RightBrace, "}", tokenLine); break;
-                case '[': add(tokens, TokenType::LeftBracket, "[", tokenLine); break;
-                case ']': add(tokens, TokenType::RightBracket, "]", tokenLine); break;
-                case ',': add(tokens, TokenType::Comma, ",", tokenLine); break;
-                case '.': add(tokens, TokenType::Dot, ".", tokenLine); break;
-                case ';': add(tokens, TokenType::Semicolon, ";", tokenLine); break;
-                case '+': add(tokens, TokenType::Plus, "+", tokenLine); break;
-                case '-': add(tokens, TokenType::Minus, "-", tokenLine); break;
-                case '*': add(tokens, TokenType::Star, "*", tokenLine); break;
-                case '%': add(tokens, TokenType::Percent, "%", tokenLine); break;
-                case '/': add(tokens, TokenType::Slash, "/", tokenLine); break;
+                case '(': add(tokens, MonteTokenType::LeftParen, "(", tokenLine); break;
+                case ')': add(tokens, MonteTokenType::RightParen, ")", tokenLine); break;
+                case '{': add(tokens, MonteTokenType::LeftBrace, "{", tokenLine); break;
+                case '}': add(tokens, MonteTokenType::RightBrace, "}", tokenLine); break;
+                case '[': add(tokens, MonteTokenType::LeftBracket, "[", tokenLine); break;
+                case ']': add(tokens, MonteTokenType::RightBracket, "]", tokenLine); break;
+                case ',': add(tokens, MonteTokenType::Comma, ",", tokenLine); break;
+                case '.': add(tokens, MonteTokenType::Dot, ".", tokenLine); break;
+                case ';': add(tokens, MonteTokenType::Semicolon, ";", tokenLine); break;
+                case '+': add(tokens, MonteTokenType::Plus, "+", tokenLine); break;
+                case '-': add(tokens, MonteTokenType::Minus, "-", tokenLine); break;
+                case '*': add(tokens, MonteTokenType::Star, "*", tokenLine); break;
+                case '%': add(tokens, MonteTokenType::Percent, "%", tokenLine); break;
+                case '/': add(tokens, MonteTokenType::Slash, "/", tokenLine); break;
 
                 case '=':
-                    if (match('=')) add(tokens, TokenType::EqualEqual, "==", tokenLine);
-                    else add(tokens, TokenType::Equal, "=", tokenLine);
+                    if (match('='))
+                        add(tokens, MonteTokenType::EqualEqual, "==", tokenLine);
+                    else
+                        add(tokens, MonteTokenType::Equal, "=", tokenLine);
                     break;
 
                 case '!':
-                    if (match('=')) add(tokens, TokenType::BangEqual, "!=", tokenLine);
-                    else add(tokens, TokenType::Bang, "!", tokenLine);
+                    if (match('='))
+                        add(tokens, MonteTokenType::BangEqual, "!=", tokenLine);
+                    else
+                        add(tokens, MonteTokenType::Bang, "!", tokenLine);
                     break;
 
                 case '<':
-                    if (match('=')) add(tokens, TokenType::LessEqual, "<=", tokenLine);
-                    else add(tokens, TokenType::Less, "<", tokenLine);
+                    if (match('='))
+                        add(tokens, MonteTokenType::LessEqual, "<=", tokenLine);
+                    else
+                        add(tokens, MonteTokenType::Less, "<", tokenLine);
                     break;
 
                 case '>':
-                    if (match('=')) add(tokens, TokenType::GreaterEqual, ">=", tokenLine);
-                    else add(tokens, TokenType::Greater, ">", tokenLine);
+                    if (match('='))
+                        add(tokens, MonteTokenType::GreaterEqual, ">=", tokenLine);
+                    else
+                        add(tokens, MonteTokenType::Greater, ">", tokenLine);
                     break;
 
                 case '&':
-                    if (match('&')) add(tokens, TokenType::And, "&&", tokenLine);
-                    else throw MonteError(tokenLine, "неожиданный символ '&'");
+                    if (match('&'))
+                        add(tokens, MonteTokenType::And, "&&", tokenLine);
+                    else
+                        throw MonteError(tokenLine, "неожиданный символ '&'");
                     break;
 
                 case '|':
-                    if (match('|')) add(tokens, TokenType::Or, "||", tokenLine);
-                    else throw MonteError(tokenLine, "неожиданный символ '|'");
+                    if (match('|'))
+                        add(tokens, MonteTokenType::Or, "||", tokenLine);
+                    else
+                        throw MonteError(tokenLine, "неожиданный символ '|'");
                     break;
 
                 default:
-                    throw MonteError(tokenLine,
-                        "неизвестный символ: " + std::string(1, c));
+                    throw MonteError(
+                        tokenLine,
+                        "неизвестный символ: " + std::string(1, c)
+                    );
             }
         }
 
-        tokens.push_back({TokenType::End, "", line});
+        tokens.push_back({MonteTokenType::End, "", line});
         return tokens;
     }
 };
@@ -382,7 +428,6 @@ struct Stmt {
     int line = 1;
     std::string name;
     ExprPtr expression;
-    ExprPtr second;
     std::vector<std::string> parameters;
     std::vector<StmtPtr> body;
     std::vector<StmtPtr> alternative;
@@ -398,55 +443,74 @@ class Parser {
     const std::vector<Token>& tokens;
     size_t current = 0;
 
-    const Token& peek() const { return tokens[current]; }
-    const Token& previous() const { return tokens[current - 1]; }
+    const Token& peek() const {
+        return tokens[current];
+    }
 
-    bool check(TokenType type) const {
+    const Token& previous() const {
+        return tokens[current - 1];
+    }
+
+    bool check(MonteTokenType type) const {
         return peek().type == type;
     }
 
     bool atEnd() const {
-        return check(TokenType::End);
+        return check(MonteTokenType::End);
     }
 
     const Token& advance() {
-        if (!atEnd()) ++current;
+        if (!atEnd())
+            ++current;
+
         return previous();
     }
 
-    bool match(TokenType type) {
-        if (!check(type)) return false;
+    bool match(MonteTokenType type) {
+        if (!check(type))
+            return false;
+
         advance();
         return true;
     }
 
-    // ИСПРАВЛЕНО: здесь должен быть TokenType, а не int.
-    const Token& consume(TokenType type, const std::string& message) {
-        if (check(type)) return advance();
+    const Token& consume(
+        MonteTokenType type,
+        const std::string& message
+    ) {
+        if (check(type))
+            return advance();
+
         throw MonteError(peek().line, message);
     }
 
     bool word(const std::string& value) const {
-        return check(TokenType::Identifier) && peek().text == value;
+        return check(MonteTokenType::Identifier) &&
+               peek().text == value;
     }
 
     bool matchWord(const std::string& value) {
-        if (!word(value)) return false;
+        if (!word(value))
+            return false;
+
         advance();
         return true;
     }
 
     void skipLines() {
-        while (match(TokenType::Newline) ||
-               match(TokenType::Semicolon)) {}
+        while (match(MonteTokenType::Newline) ||
+               match(MonteTokenType::Semicolon)) {}
     }
 
     void endStatement() {
-        if (!check(TokenType::RightBrace) && !atEnd() &&
-            !check(TokenType::Newline) &&
-            !check(TokenType::Semicolon)) {
-            throw MonteError(peek().line,
-                "ожидался конец команды или новая строка");
+        if (!check(MonteTokenType::RightBrace) &&
+            !atEnd() &&
+            !check(MonteTokenType::Newline) &&
+            !check(MonteTokenType::Semicolon)) {
+            throw MonteError(
+                peek().line,
+                "ожидался конец команды или новая строка"
+            );
         }
 
         skipLines();
@@ -457,10 +521,13 @@ class Parser {
 
         if (matchWord("добавить")) {
             auto s = std::make_shared<Stmt>(
-                Stmt::Kind::Module, previous().line);
+                Stmt::Kind::Module, previous().line
+            );
 
-            s->name = consume(TokenType::Identifier,
-                "после «добавить» укажи название модуля").text;
+            s->name = consume(
+                MonteTokenType::Identifier,
+                "после «добавить» укажи название модуля"
+            ).text;
 
             endStatement();
             return s;
@@ -468,7 +535,8 @@ class Parser {
 
         if (matchWord("пиши")) {
             auto s = std::make_shared<Stmt>(
-                Stmt::Kind::Print, previous().line);
+                Stmt::Kind::Print, previous().line
+            );
 
             s->expression = expression();
             endStatement();
@@ -477,13 +545,18 @@ class Parser {
 
         if (matchWord("пусть")) {
             auto s = std::make_shared<Stmt>(
-                Stmt::Kind::Variable, previous().line);
+                Stmt::Kind::Variable, previous().line
+            );
 
-            s->name = consume(TokenType::Identifier,
-                "ожидалось имя переменной").text;
+            s->name = consume(
+                MonteTokenType::Identifier,
+                "ожидалось имя переменной"
+            ).text;
 
-            consume(TokenType::Equal,
-                "ожидался знак '=' после имени переменной");
+            consume(
+                MonteTokenType::Equal,
+                "ожидался знак '=' после имени переменной"
+            );
 
             s->expression = expression();
             endStatement();
@@ -492,7 +565,8 @@ class Parser {
 
         if (matchWord("если")) {
             auto s = std::make_shared<Stmt>(
-                Stmt::Kind::If, previous().line);
+                Stmt::Kind::If, previous().line
+            );
 
             s->expression = expression();
             s->body = block();
@@ -510,7 +584,8 @@ class Parser {
 
         if (matchWord("пока")) {
             auto s = std::make_shared<Stmt>(
-                Stmt::Kind::While, previous().line);
+                Stmt::Kind::While, previous().line
+            );
 
             s->expression = expression();
             s->body = block();
@@ -519,7 +594,8 @@ class Parser {
 
         if (matchWord("повтори")) {
             auto s = std::make_shared<Stmt>(
-                Stmt::Kind::Repeat, previous().line);
+                Stmt::Kind::Repeat, previous().line
+            );
 
             s->expression = expression();
             s->body = block();
@@ -528,24 +604,45 @@ class Parser {
 
         if (matchWord("функция")) {
             auto s = std::make_shared<Stmt>(
-                Stmt::Kind::Function, previous().line);
+                Stmt::Kind::Function, previous().line
+            );
 
-            s->name = consume(TokenType::Identifier,
-                "ожидалось имя функции").text;
+            s->name = consume(
+                MonteTokenType::Identifier,
+                "ожидалось имя функции"
+            ).text;
 
-            consume(TokenType::LeftParen,
-                "ожидалась '(' после имени функции");
+            consume(
+                MonteTokenType::LeftParen,
+                "ожидалась '(' после имени функции"
+            );
 
-            if (!check(TokenType::RightParen)) {
+            if (!check(MonteTokenType::RightParen)) {
                 do {
-                    s->parameters.push_back(
-                        consume(TokenType::Identifier,
-                            "ожидалось имя параметра").text);
-                } while (match(TokenType::Comma));
+                    std::string parameter = consume(
+                        MonteTokenType::Identifier,
+                        "ожидалось имя параметра"
+                    ).text;
+
+                    if (std::find(
+                        s->parameters.begin(),
+                        s->parameters.end(),
+                        parameter
+                    ) != s->parameters.end()) {
+                        throw MonteError(
+                            previous().line,
+                            "повторяющийся параметр: " + parameter
+                        );
+                    }
+
+                    s->parameters.push_back(parameter);
+                } while (match(MonteTokenType::Comma));
             }
 
-            consume(TokenType::RightParen,
-                "ожидалась ')' после параметров");
+            consume(
+                MonteTokenType::RightParen,
+                "ожидалась ')' после параметров"
+            );
 
             s->body = block();
             return s;
@@ -553,11 +650,13 @@ class Parser {
 
         if (matchWord("верни")) {
             auto s = std::make_shared<Stmt>(
-                Stmt::Kind::Return, previous().line);
+                Stmt::Kind::Return, previous().line
+            );
 
-            if (!check(TokenType::Newline) &&
-                !check(TokenType::RightBrace) &&
-                !check(TokenType::End)) {
+            if (!check(MonteTokenType::Newline) &&
+                !check(MonteTokenType::RightBrace) &&
+                !check(MonteTokenType::End) &&
+                !check(MonteTokenType::Semicolon)) {
                 s->expression = expression();
             }
 
@@ -567,7 +666,8 @@ class Parser {
 
         if (matchWord("стоп")) {
             auto s = std::make_shared<Stmt>(
-                Stmt::Kind::Break, previous().line);
+                Stmt::Kind::Break, previous().line
+            );
 
             endStatement();
             return s;
@@ -575,7 +675,8 @@ class Parser {
 
         if (matchWord("пропусти")) {
             auto s = std::make_shared<Stmt>(
-                Stmt::Kind::Continue, previous().line);
+                Stmt::Kind::Continue, previous().line
+            );
 
             endStatement();
             return s;
@@ -583,12 +684,15 @@ class Parser {
 
         if (matchWord("спроси")) {
             auto s = std::make_shared<Stmt>(
-                Stmt::Kind::Input, previous().line);
+                Stmt::Kind::Input, previous().line
+            );
 
-            s->name = consume(TokenType::Identifier,
-                "после «спроси» укажи имя переменной").text;
+            s->name = consume(
+                MonteTokenType::Identifier,
+                "после «спроси» укажи имя переменной"
+            ).text;
 
-            if (match(TokenType::Comma))
+            if (match(MonteTokenType::Comma))
                 s->expression = expression();
 
             endStatement();
@@ -597,23 +701,26 @@ class Parser {
 
         if (matchWord("подключи")) {
             auto s = std::make_shared<Stmt>(
-                Stmt::Kind::Import, previous().line);
+                Stmt::Kind::Import, previous().line
+            );
 
             s->expression = expression();
             endStatement();
             return s;
         }
 
-        if (match(TokenType::LeftBrace)) {
+        if (match(MonteTokenType::LeftBrace)) {
             auto s = std::make_shared<Stmt>(
-                Stmt::Kind::Block, previous().line);
+                Stmt::Kind::Block, previous().line
+            );
 
             s->body = blockContents();
             return s;
         }
 
         auto s = std::make_shared<Stmt>(
-            Stmt::Kind::Expression, peek().line);
+            Stmt::Kind::Expression, peek().line
+        );
 
         s->expression = expression();
         endStatement();
@@ -624,23 +731,30 @@ class Parser {
         std::vector<StmtPtr> result;
         skipLines();
 
-        while (!check(TokenType::RightBrace) && !atEnd()) {
+        while (!check(MonteTokenType::RightBrace) && !atEnd()) {
             size_t before = current;
             result.push_back(statement());
 
             if (current == before)
-                throw MonteError(peek().line, "ошибка разбора блока");
+                throw MonteError(
+                    peek().line,
+                    "ошибка разбора блока"
+                );
         }
 
-        consume(TokenType::RightBrace,
-            "ожидалась закрывающая скобка '}'");
+        consume(
+            MonteTokenType::RightBrace,
+            "ожидалась закрывающая скобка '}'"
+        );
 
         return result;
     }
 
     std::vector<StmtPtr> block() {
-        consume(TokenType::LeftBrace,
-            "ожидалась открывающая скобка '{'");
+        consume(
+            MonteTokenType::LeftBrace,
+            "ожидалась открывающая скобка '{'"
+        );
 
         return blockContents();
     }
@@ -652,16 +766,19 @@ class Parser {
     ExprPtr assignment() {
         auto expr = logicalOr();
 
-        if (match(TokenType::Equal)) {
+        if (match(MonteTokenType::Equal)) {
             Token op = previous();
             auto value = assignment();
 
             if (expr->kind != Expr::Kind::Variable)
-                throw MonteError(op.line,
-                    "слева от '=' должно быть имя переменной");
+                throw MonteError(
+                    op.line,
+                    "слева от '=' должно быть имя переменной"
+                );
 
             auto result = std::make_shared<Expr>(
-                Expr::Kind::Assign, op.line);
+                Expr::Kind::Assign, op.line
+            );
 
             result->text = expr->text;
             result->right = value;
@@ -674,12 +791,13 @@ class Parser {
     ExprPtr logicalOr() {
         auto expr = logicalAnd();
 
-        while (match(TokenType::Or)) {
+        while (match(MonteTokenType::Or)) {
             Token op = previous();
             auto right = logicalAnd();
 
             auto e = std::make_shared<Expr>(
-                Expr::Kind::Binary, op.line);
+                Expr::Kind::Binary, op.line
+            );
 
             e->text = op.text;
             e->left = expr;
@@ -693,12 +811,13 @@ class Parser {
     ExprPtr logicalAnd() {
         auto expr = equality();
 
-        while (match(TokenType::And)) {
+        while (match(MonteTokenType::And)) {
             Token op = previous();
             auto right = equality();
 
             auto e = std::make_shared<Expr>(
-                Expr::Kind::Binary, op.line);
+                Expr::Kind::Binary, op.line
+            );
 
             e->text = op.text;
             e->left = expr;
@@ -712,13 +831,14 @@ class Parser {
     ExprPtr equality() {
         auto expr = comparison();
 
-        while (match(TokenType::EqualEqual) ||
-               match(TokenType::BangEqual)) {
+        while (match(MonteTokenType::EqualEqual) ||
+               match(MonteTokenType::BangEqual)) {
             Token op = previous();
             auto right = comparison();
 
             auto e = std::make_shared<Expr>(
-                Expr::Kind::Binary, op.line);
+                Expr::Kind::Binary, op.line
+            );
 
             e->text = op.text;
             e->left = expr;
@@ -732,15 +852,16 @@ class Parser {
     ExprPtr comparison() {
         auto expr = term();
 
-        while (match(TokenType::Less) ||
-               match(TokenType::LessEqual) ||
-               match(TokenType::Greater) ||
-               match(TokenType::GreaterEqual)) {
+        while (match(MonteTokenType::Less) ||
+               match(MonteTokenType::LessEqual) ||
+               match(MonteTokenType::Greater) ||
+               match(MonteTokenType::GreaterEqual)) {
             Token op = previous();
             auto right = term();
 
             auto e = std::make_shared<Expr>(
-                Expr::Kind::Binary, op.line);
+                Expr::Kind::Binary, op.line
+            );
 
             e->text = op.text;
             e->left = expr;
@@ -754,13 +875,14 @@ class Parser {
     ExprPtr term() {
         auto expr = factor();
 
-        while (match(TokenType::Plus) ||
-               match(TokenType::Minus)) {
+        while (match(MonteTokenType::Plus) ||
+               match(MonteTokenType::Minus)) {
             Token op = previous();
             auto right = factor();
 
             auto e = std::make_shared<Expr>(
-                Expr::Kind::Binary, op.line);
+                Expr::Kind::Binary, op.line
+            );
 
             e->text = op.text;
             e->left = expr;
@@ -774,14 +896,15 @@ class Parser {
     ExprPtr factor() {
         auto expr = unary();
 
-        while (match(TokenType::Star) ||
-               match(TokenType::Slash) ||
-               match(TokenType::Percent)) {
+        while (match(MonteTokenType::Star) ||
+               match(MonteTokenType::Slash) ||
+               match(MonteTokenType::Percent)) {
             Token op = previous();
             auto right = unary();
 
             auto e = std::make_shared<Expr>(
-                Expr::Kind::Binary, op.line);
+                Expr::Kind::Binary, op.line
+            );
 
             e->text = op.text;
             e->left = expr;
@@ -793,13 +916,14 @@ class Parser {
     }
 
     ExprPtr unary() {
-        if (match(TokenType::Bang) ||
-            match(TokenType::Minus)) {
+        if (match(MonteTokenType::Bang) ||
+            match(MonteTokenType::Minus)) {
             Token op = previous();
             auto right = unary();
 
             auto e = std::make_shared<Expr>(
-                Expr::Kind::Unary, op.line);
+                Expr::Kind::Unary, op.line
+            );
 
             e->text = op.text;
             e->right = right;
@@ -813,31 +937,37 @@ class Parser {
         auto expr = primary();
 
         while (true) {
-            if (match(TokenType::LeftParen)) {
+            if (match(MonteTokenType::LeftParen)) {
                 auto e = std::make_shared<Expr>(
-                    Expr::Kind::Call, previous().line);
+                    Expr::Kind::Call, previous().line
+                );
 
                 e->left = expr;
 
-                if (!check(TokenType::RightParen)) {
+                if (!check(MonteTokenType::RightParen)) {
                     do {
                         e->arguments.push_back(expression());
-                    } while (match(TokenType::Comma));
+                    } while (match(MonteTokenType::Comma));
                 }
 
-                consume(TokenType::RightParen,
-                    "ожидалась ')' после аргументов");
+                consume(
+                    MonteTokenType::RightParen,
+                    "ожидалась ')' после аргументов"
+                );
 
                 expr = e;
-            } else if (match(TokenType::LeftBracket)) {
+            } else if (match(MonteTokenType::LeftBracket)) {
                 auto e = std::make_shared<Expr>(
-                    Expr::Kind::Index, previous().line);
+                    Expr::Kind::Index, previous().line
+                );
 
                 e->left = expr;
                 e->right = expression();
 
-                consume(TokenType::RightBracket,
-                    "ожидалась ']' после индекса");
+                consume(
+                    MonteTokenType::RightBracket,
+                    "ожидалась ']' после индекса"
+                );
 
                 expr = e;
             } else {
@@ -849,17 +979,27 @@ class Parser {
     }
 
     ExprPtr primary() {
-        if (match(TokenType::Number)) {
+        if (match(MonteTokenType::Number)) {
             auto e = std::make_shared<Expr>(
-                Expr::Kind::Literal, previous().line);
+                Expr::Kind::Literal, previous().line
+            );
 
-            e->literal = std::stod(previous().text);
+            try {
+                e->literal = std::stod(previous().text);
+            } catch (...) {
+                throw MonteError(
+                    previous().line,
+                    "некорректное число"
+                );
+            }
+
             return e;
         }
 
-        if (match(TokenType::String)) {
+        if (match(MonteTokenType::String)) {
             auto e = std::make_shared<Expr>(
-                Expr::Kind::Literal, previous().line);
+                Expr::Kind::Literal, previous().line
+            );
 
             e->literal = previous().text;
             return e;
@@ -867,7 +1007,8 @@ class Parser {
 
         if (matchWord("да") || matchWord("true")) {
             auto e = std::make_shared<Expr>(
-                Expr::Kind::Literal, previous().line);
+                Expr::Kind::Literal, previous().line
+            );
 
             e->literal = true;
             return e;
@@ -875,7 +1016,8 @@ class Parser {
 
         if (matchWord("нет") || matchWord("false")) {
             auto e = std::make_shared<Expr>(
-                Expr::Kind::Literal, previous().line);
+                Expr::Kind::Literal, previous().line
+            );
 
             e->literal = false;
             return e;
@@ -883,41 +1025,53 @@ class Parser {
 
         if (matchWord("пусто") || matchWord("null")) {
             return std::make_shared<Expr>(
-                Expr::Kind::Literal, previous().line);
+                Expr::Kind::Literal, previous().line
+            );
         }
 
-        if (match(TokenType::Identifier)) {
+        if (match(MonteTokenType::Identifier)) {
             auto e = std::make_shared<Expr>(
-                Expr::Kind::Variable, previous().line);
+                Expr::Kind::Variable, previous().line
+            );
 
             e->text = previous().text;
             return e;
         }
 
-        if (match(TokenType::LeftParen)) {
+        if (match(MonteTokenType::LeftParen)) {
             auto e = expression();
-            consume(TokenType::RightParen, "ожидалась ')'");
+
+            consume(
+                MonteTokenType::RightParen,
+                "ожидалась ')'"
+            );
+
             return e;
         }
 
-        if (match(TokenType::LeftBracket)) {
+        if (match(MonteTokenType::LeftBracket)) {
             auto e = std::make_shared<Expr>(
-                Expr::Kind::List, previous().line);
+                Expr::Kind::List, previous().line
+            );
 
-            if (!check(TokenType::RightBracket)) {
+            if (!check(MonteTokenType::RightBracket)) {
                 do {
                     e->arguments.push_back(expression());
-                } while (match(TokenType::Comma));
+                } while (match(MonteTokenType::Comma));
             }
 
-            consume(TokenType::RightBracket,
-                "ожидалась ']' после списка");
+            consume(
+                MonteTokenType::RightBracket,
+                "ожидалась ']' после списка"
+            );
 
             return e;
         }
 
-        throw MonteError(peek().line,
-            "ожидалось выражение, получено: " + peek().text);
+        throw MonteError(
+            peek().line,
+            "ожидалось выражение, получено: " + peek().text
+        );
     }
 
 public:
@@ -932,8 +1086,10 @@ public:
             result.push_back(statement());
 
             if (before == current)
-                throw MonteError(peek().line,
-                    "парсер не может продолжить");
+                throw MonteError(
+                    peek().line,
+                    "парсер не может продолжить"
+                );
         }
 
         return result;
@@ -956,21 +1112,32 @@ struct Environment {
     }
 
     bool exists(const std::string& name) const {
-        if (values.count(name)) return true;
+        if (values.count(name))
+            return true;
+
         return parent && parent->exists(name);
     }
 
     Value get(const std::string& name, int line) const {
         auto it = values.find(name);
 
-        if (it != values.end()) return it->second;
-        if (parent) return parent->get(name, line);
+        if (it != values.end())
+            return it->second;
 
-        throw MonteError(line,
-            "неизвестная переменная: " + name);
+        if (parent)
+            return parent->get(name, line);
+
+        throw MonteError(
+            line,
+            "неизвестная переменная: " + name
+        );
     }
 
-    void set(const std::string& name, const Value& value, int line) {
+    void set(
+        const std::string& name,
+        const Value& value,
+        int line
+    ) {
         auto it = values.find(name);
 
         if (it != values.end()) {
@@ -983,8 +1150,10 @@ struct Environment {
             return;
         }
 
-        throw MonteError(line,
-            "переменная не объявлена: " + name);
+        throw MonteError(
+            line,
+            "переменная не объявлена: " + name
+        );
     }
 };
 
@@ -1017,6 +1186,8 @@ class Interpreter {
 
     fs::path projectRoot;
 
+    std::set<fs::path> activeImports;
+
     int callDepth = 0;
     int loopDepth = 0;
     int executedStatements = 0;
@@ -1024,72 +1195,132 @@ class Interpreter {
     static constexpr int MAX_CALL_DEPTH = 128;
     static constexpr int MAX_LOOP_ITERATIONS = 100000;
     static constexpr int MAX_STATEMENTS = 1000000;
+    static constexpr size_t MAX_FILE_SIZE = 16 * 1024 * 1024;
 
     // --------------------------------------------------------
-    // БЕЗОПАСНОСТЬ ПУТЕЙ
+    // ПРОВЕРКА ПУТЕЙ
     // --------------------------------------------------------
 
-    fs::path safePath(const std::string& filename, int line) {
+    static bool isInside(
+        const fs::path& root,
+        const fs::path& target
+    ) {
+        auto r = root.begin();
+        auto t = target.begin();
+
+        for (; r != root.end(); ++r, ++t) {
+            if (t == target.end() || *r != *t)
+                return false;
+        }
+
+        return true;
+    }
+
+    fs::path canonicalRoot(int line) const {
+        try {
+            return fs::canonical(projectRoot);
+        } catch (const fs::filesystem_error& e) {
+            throw MonteError(
+                line,
+                "не удалось проверить папку проекта: " +
+                std::string(e.what())
+            );
+        }
+    }
+
+    fs::path safePath(
+        const std::string& filename,
+        int line
+    ) {
         fs::path candidate = fs::u8path(filename);
 
-        if (candidate.is_absolute())
-            throw MonteError(line,
-                "абсолютные пути запрещены: используй путь внутри проекта");
+        if (candidate.empty())
+            throw MonteError(line, "пустой путь");
+
+        if (candidate.is_absolute() || candidate.has_root_name())
+            throw MonteError(
+                line,
+                "абсолютные пути запрещены: используй путь внутри проекта"
+            );
 
         for (const auto& part : candidate) {
             if (part == "..")
-                throw MonteError(line,
-                    "выход за пределы папки проекта запрещён");
+                throw MonteError(
+                    line,
+                    "выход за пределы папки проекта запрещён"
+                );
         }
 
-        fs::path result =
-            (projectRoot / candidate).lexically_normal();
+        fs::path root = canonicalRoot(line);
+        fs::path result = (root / candidate).lexically_normal();
 
-        fs::path root = projectRoot.lexically_normal();
+        if (!isInside(root, result))
+            throw MonteError(
+                line,
+                "путь выходит за пределы проекта"
+            );
 
-        auto r = result.begin();
-        auto p = root.begin();
+        // Проверяем существующие части пути на символические ссылки.
+        fs::path current = root;
 
-        for (; p != root.end(); ++p, ++r) {
-            if (r == result.end() || *r != *p)
-                throw MonteError(line,
-                    "путь выходит за пределы проекта");
+        for (const auto& part : candidate) {
+            current /= part;
+
+            if (!fs::exists(current))
+                continue;
+
+            fs::path canonicalPart;
+
+            try {
+                canonicalPart = fs::canonical(current);
+            } catch (const fs::filesystem_error& e) {
+                throw MonteError(
+                    line,
+                    "не удалось проверить компонент пути: " +
+                    std::string(e.what())
+                );
+            }
+
+            if (!isInside(root, canonicalPart))
+                throw MonteError(
+                    line,
+                    "символическая ссылка выходит за пределы проекта"
+                );
         }
 
         return result;
     }
 
     fs::path safeExistingPath(
-        const std::string& filename, int line) {
-
+        const std::string& filename,
+        int line
+    ) {
         fs::path path = safePath(filename, line);
 
         if (!fs::exists(path))
-            throw MonteError(line,
-                "файл не найден: " + filename);
-
-        fs::path canonicalRoot;
-        fs::path canonicalFile;
+            throw MonteError(
+                line,
+                "файл не найден: " + filename
+            );
 
         try {
-            canonicalRoot = fs::canonical(projectRoot);
-            canonicalFile = fs::canonical(path);
+            fs::path root = canonicalRoot(line);
+            fs::path canonicalFile = fs::canonical(path);
+
+            if (!isInside(root, canonicalFile))
+                throw MonteError(
+                    line,
+                    "ресурс находится за пределами папки проекта"
+                );
+
+            return canonicalFile;
         } catch (const fs::filesystem_error& e) {
-            throw MonteError(line,
+            throw MonteError(
+                line,
                 "не удалось проверить путь ресурса: " +
-                std::string(e.what()));
+                std::string(e.what())
+            );
         }
-
-        auto r = canonicalFile.begin();
-        auto p = canonicalRoot.begin();
-
-        for (; p != canonicalRoot.end(); ++p, ++r) {
-            if (r == canonicalFile.end() || *r != *p)
-                throw MonteError(line,
-                    "ресурс находится за пределами папки проекта");
-        }
-
-        return canonicalFile;
     }
 
     bool isImageExtension(const fs::path& path) {
@@ -1097,40 +1328,53 @@ class Interpreter {
 
         for (char& c : ext) {
             c = static_cast<char>(
-                std::tolower(static_cast<unsigned char>(c)));
+                std::tolower(static_cast<unsigned char>(c))
+            );
         }
 
-        return ext == ".png"  ||
-               ext == ".jpg"  ||
+        return ext == ".png" ||
+               ext == ".jpg" ||
                ext == ".jpeg" ||
-               ext == ".bmp"  ||
-               ext == ".gif"  ||
+               ext == ".bmp" ||
+               ext == ".gif" ||
                ext == ".webp";
     }
 
-    fs::path resolveImage(const std::string& filename, int line) {
+    fs::path resolveImage(
+        const std::string& filename,
+        int line
+    ) {
         fs::path requested = fs::u8path(filename);
 
         if (!isImageExtension(requested))
-            throw MonteError(line,
+            throw MonteError(
+                line,
                 "неподдерживаемый формат изображения: " +
-                requested.extension().string());
+                requested.extension().string()
+            );
 
         fs::path path = safeExistingPath(filename, line);
 
         if (!fs::is_regular_file(path))
-            throw MonteError(line,
-                "указанный ресурс не является файлом");
+            throw MonteError(
+                line,
+                "указанный ресурс не является файлом"
+            );
 
         return path;
     }
 
-    void requireModule(const std::string& name, int line) {
+    void requireModule(
+        const std::string& name,
+        int line
+    ) {
         if (!modules[name])
-            throw MonteError(line,
+            throw MonteError(
+                line,
                 "модуль «" + name +
                 "» не подключён. Добавь «добавить " +
-                name + "» в начале файла");
+                name + "» в начале файла"
+            );
     }
 
     bool equalValues(const Value& a, const Value& b) {
@@ -1154,7 +1398,8 @@ class Interpreter {
     // --------------------------------------------------------
 
     Value evaluate(const ExprPtr& e) {
-        if (!e) return Value();
+        if (!e)
+            return Value();
 
         switch (e->kind) {
             case Expr::Kind::Literal:
@@ -1182,15 +1427,32 @@ class Interpreter {
                 Value target = evaluate(e->left);
                 Value index = evaluate(e->right);
 
-                int i = static_cast<int>(index.number(e->line));
+                double rawIndex = index.number(e->line);
+
+                if (!std::isfinite(rawIndex) ||
+                    rawIndex < 0 ||
+                    rawIndex > static_cast<double>(
+                        std::numeric_limits<int>::max()
+                    )) {
+                    throw MonteError(
+                        e->line,
+                        "некорректный индекс"
+                    );
+                }
+
+                int i = static_cast<int>(rawIndex);
 
                 if (target.isList()) {
                     auto& list =
-                        *std::get<std::shared_ptr<Value::List>>(target.data);
+                        *std::get<std::shared_ptr<Value::List>>(
+                            target.data
+                        );
 
-                    if (i < 0 || static_cast<size_t>(i) >= list.size())
-                        throw MonteError(e->line,
-                            "индекс списка вне диапазона");
+                    if (static_cast<size_t>(i) >= list.size())
+                        throw MonteError(
+                            e->line,
+                            "индекс списка вне диапазона"
+                        );
 
                     return list[static_cast<size_t>(i)];
                 }
@@ -1198,15 +1460,22 @@ class Interpreter {
                 if (target.isString()) {
                     const auto& str = target.string();
 
-                    if (i < 0 || static_cast<size_t>(i) >= str.size())
-                        throw MonteError(e->line,
-                            "индекс строки вне диапазона");
+                    if (static_cast<size_t>(i) >= str.size())
+                        throw MonteError(
+                            e->line,
+                            "индекс строки вне диапазона"
+                        );
 
-                    return std::string(1, str[static_cast<size_t>(i)]);
+                    return std::string(
+                        1,
+                        str[static_cast<size_t>(i)]
+                    );
                 }
 
-                throw MonteError(e->line,
-                    "индексировать можно только список или строку");
+                throw MonteError(
+                    e->line,
+                    "индексировать можно только список или строку"
+                );
             }
 
             case Expr::Kind::Unary: {
@@ -1218,20 +1487,26 @@ class Interpreter {
                 if (e->text == "не" || e->text == "!")
                     return Value(!value.truthy());
 
-                throw MonteError(e->line,
-                    "неизвестная унарная операция");
+                throw MonteError(
+                    e->line,
+                    "неизвестная унарная операция"
+                );
             }
 
             case Expr::Kind::Binary: {
                 Value left = evaluate(e->left);
 
                 if (e->text == "и" || e->text == "&&") {
-                    if (!left.truthy()) return Value(false);
+                    if (!left.truthy())
+                        return Value(false);
+
                     return Value(evaluate(e->right).truthy());
                 }
 
                 if (e->text == "или" || e->text == "||") {
-                    if (left.truthy()) return Value(true);
+                    if (left.truthy())
+                        return Value(true);
+
                     return Value(evaluate(e->right).truthy());
                 }
 
@@ -1239,51 +1514,77 @@ class Interpreter {
 
                 if (e->text == "+") {
                     if (left.isString() || right.isString())
-                        return Value(left.string() + right.string());
+                        return Value(
+                            left.string() + right.string()
+                        );
 
                     if (left.isList() && right.isList()) {
                         Value::List combined =
-                            *std::get<std::shared_ptr<Value::List>>(left.data);
+                            *std::get<std::shared_ptr<Value::List>>(
+                                left.data
+                            );
 
                         const auto& second =
-                            *std::get<std::shared_ptr<Value::List>>(right.data);
+                            *std::get<std::shared_ptr<Value::List>>(
+                                right.data
+                            );
 
-                        combined.insert(combined.end(),
-                            second.begin(), second.end());
+                        combined.insert(
+                            combined.end(),
+                            second.begin(),
+                            second.end()
+                        );
 
                         return Value(std::move(combined));
                     }
 
-                    return Value(left.number(e->line) +
-                                 right.number(e->line));
+                    return Value(
+                        left.number(e->line) +
+                        right.number(e->line)
+                    );
                 }
 
                 if (e->text == "-")
-                    return Value(left.number(e->line) -
-                                 right.number(e->line));
+                    return Value(
+                        left.number(e->line) -
+                        right.number(e->line)
+                    );
 
                 if (e->text == "*")
-                    return Value(left.number(e->line) *
-                                 right.number(e->line));
+                    return Value(
+                        left.number(e->line) *
+                        right.number(e->line)
+                    );
 
                 if (e->text == "/") {
                     double divisor = right.number(e->line);
 
                     if (divisor == 0)
-                        throw MonteError(e->line, "деление на ноль");
+                        throw MonteError(
+                            e->line,
+                            "деление на ноль"
+                        );
 
-                    return Value(left.number(e->line) / divisor);
+                    return Value(
+                        left.number(e->line) / divisor
+                    );
                 }
 
                 if (e->text == "%") {
                     double divisor = right.number(e->line);
 
                     if (divisor == 0)
-                        throw MonteError(e->line,
-                            "остаток от деления на ноль");
+                        throw MonteError(
+                            e->line,
+                            "остаток от деления на ноль"
+                        );
 
-                    return Value(std::fmod(
-                        left.number(e->line), divisor));
+                    return Value(
+                        std::fmod(
+                            left.number(e->line),
+                            divisor
+                        )
+                    );
                 }
 
                 if (e->text == "==")
@@ -1314,14 +1615,20 @@ class Interpreter {
                     if (e->text == ">=") return Value(a >= b);
                 }
 
-                throw MonteError(e->line,
-                    "неизвестная операция: " + e->text);
+                throw MonteError(
+                    e->line,
+                    "неизвестная операция: " + e->text
+                );
             }
 
             case Expr::Kind::Call: {
-                if (e->left->kind != Expr::Kind::Variable)
-                    throw MonteError(e->line,
-                        "вызывать можно только функцию по имени");
+                if (!e->left ||
+                    e->left->kind != Expr::Kind::Variable) {
+                    throw MonteError(
+                        e->line,
+                        "вызывать можно только функцию по имени"
+                    );
+                }
 
                 std::string name = e->left->text;
                 std::vector<Value> args;
@@ -1333,8 +1640,10 @@ class Interpreter {
             }
 
             default:
-                throw MonteError(e->line,
-                    "неподдерживаемое выражение");
+                throw MonteError(
+                    e->line,
+                    "неподдерживаемое выражение"
+                );
         }
     }
 
@@ -1342,66 +1651,81 @@ class Interpreter {
     // ВЫЗОВ ФУНКЦИЙ
     // --------------------------------------------------------
 
-    Value callFunction(const std::string& name,
-                       const std::vector<Value>& args,
-                       int line) {
-
-        // СТАНДАРТНЫЕ ФУНКЦИИ
-
+    Value callFunction(
+        const std::string& name,
+        const std::vector<Value>& args,
+        int line
+    ) {
         if (name == "длина") {
             if (args.size() != 1)
-                throw MonteError(line,
-                    "длина() принимает один аргумент");
+                throw MonteError(
+                    line,
+                    "длина() принимает один аргумент"
+                );
 
             if (args[0].isString())
                 return Value(static_cast<double>(
-                    args[0].string().size()));
+                    args[0].string().size()
+                ));
 
             if (args[0].isList()) {
                 auto list =
-                    std::get<std::shared_ptr<Value::List>>(args[0].data);
+                    std::get<std::shared_ptr<Value::List>>(
+                        args[0].data
+                    );
 
                 return Value(static_cast<double>(list->size()));
             }
 
-            throw MonteError(line,
-                "длина() принимает строку или список");
+            throw MonteError(
+                line,
+                "длина() принимает строку или список"
+            );
         }
 
         if (name == "число") {
             if (args.size() != 1)
-                throw MonteError(line,
-                    "число() принимает один аргумент");
+                throw MonteError(
+                    line,
+                    "число() принимает один аргумент"
+                );
 
-            if (args[0].isNumber()) return args[0];
+            if (args[0].isNumber())
+                return args[0];
 
             try {
                 size_t used = 0;
                 std::string text = args[0].string();
                 double result = std::stod(text, &used);
 
-                if (used != text.size())
+                if (used != text.size() || !std::isfinite(result))
                     throw std::runtime_error("invalid number");
 
                 return Value(result);
             } catch (...) {
-                throw MonteError(line,
-                    "невозможно преобразовать в число");
+                throw MonteError(
+                    line,
+                    "невозможно преобразовать в число"
+                );
             }
         }
 
         if (name == "строка") {
             if (args.size() != 1)
-                throw MonteError(line,
-                    "строка() принимает один аргумент");
+                throw MonteError(
+                    line,
+                    "строка() принимает один аргумент"
+                );
 
             return Value(args[0].string());
         }
 
         if (name == "тип") {
             if (args.size() != 1)
-                throw MonteError(line,
-                    "тип() принимает один аргумент");
+                throw MonteError(
+                    line,
+                    "тип() принимает один аргумент"
+                );
 
             if (args[0].isNull()) return Value("пусто");
             if (args[0].isNumber()) return Value("число");
@@ -1412,24 +1736,57 @@ class Interpreter {
 
         if (name == "округли") {
             if (args.size() != 1)
-                throw MonteError(line,
-                    "округли() принимает один аргумент");
+                throw MonteError(
+                    line,
+                    "округли() принимает один аргумент"
+                );
 
             return Value(std::round(args[0].number(line)));
         }
 
         if (name == "корень") {
             if (args.size() != 1)
-                throw MonteError(line,
-                    "корень() принимает один аргумент");
+                throw MonteError(
+                    line,
+                    "корень() принимает один аргумент"
+                );
 
             double n = args[0].number(line);
 
             if (n < 0)
-                throw MonteError(line,
-                    "нельзя извлечь корень отрицательного числа");
+                throw MonteError(
+                    line,
+                    "нельзя извлечь корень отрицательного числа"
+                );
 
             return Value(std::sqrt(n));
+        }
+
+        if (name == "абсолют") {
+            if (args.size() != 1)
+                throw MonteError(
+                    line,
+                    "абсолют() принимает один аргумент"
+                );
+
+            return Value(std::abs(args[0].number(line)));
+        }
+
+        if (name == "минимум" || name == "максимум") {
+            if (args.size() != 2)
+                throw MonteError(
+                    line,
+                    name + "() принимает два аргумента"
+                );
+
+            double a = args[0].number(line);
+            double b = args[1].number(line);
+
+            return Value(
+                name == "минимум"
+                    ? std::min(a, b)
+                    : std::max(a, b)
+            );
         }
 
         // ФАЙЛЫ
@@ -1438,15 +1795,36 @@ class Interpreter {
             requireModule("Файлы", line);
 
             if (args.size() != 1)
-                throw MonteError(line,
-                    "файл_читать() принимает имя файла");
+                throw MonteError(
+                    line,
+                    "файл_читать() принимает имя файла"
+                );
 
-            fs::path path = safePath(args[0].string(), line);
+            fs::path path = safeExistingPath(
+                args[0].string(), line
+            );
+
+            if (!fs::is_regular_file(path))
+                throw MonteError(
+                    line,
+                    "указанный путь не является файлом"
+                );
+
+            auto size = fs::file_size(path);
+
+            if (size > MAX_FILE_SIZE)
+                throw MonteError(
+                    line,
+                    "файл слишком большой (лимит 16 МБ)"
+                );
+
             std::ifstream file(path, std::ios::binary);
 
             if (!file)
-                throw MonteError(line,
-                    "не удалось открыть файл: " + path.string());
+                throw MonteError(
+                    line,
+                    "не удалось открыть файл: " + path.string()
+                );
 
             std::ostringstream content;
             content << file.rdbuf();
@@ -1458,21 +1836,48 @@ class Interpreter {
             requireModule("Файлы", line);
 
             if (args.size() != 2)
-                throw MonteError(line,
-                    "файл_записать() принимает путь и текст");
+                throw MonteError(
+                    line,
+                    "файл_записать() принимает путь и текст"
+                );
 
-            fs::path path = safePath(args[0].string(), line);
+            fs::path path = safePath(
+                args[0].string(), line
+            );
 
             if (!path.parent_path().empty())
                 fs::create_directories(path.parent_path());
 
+            // Повторная проверка после создания каталогов.
+            path = safePath(args[0].string(), line);
+
             std::ofstream file(path, std::ios::binary);
 
             if (!file)
-                throw MonteError(line,
-                    "не удалось создать файл");
+                throw MonteError(
+                    line,
+                    "не удалось создать файл"
+                );
 
-            file << args[1].string();
+            std::string content = args[1].string();
+
+            if (content.size() > MAX_FILE_SIZE)
+                throw MonteError(
+                    line,
+                    "слишком большой объём записи (лимит 16 МБ)"
+                );
+
+            file.write(
+                content.data(),
+                static_cast<std::streamsize>(content.size())
+            );
+
+            if (!file)
+                throw MonteError(
+                    line,
+                    "ошибка при записи файла"
+                );
+
             return Value(true);
         }
 
@@ -1480,23 +1885,33 @@ class Interpreter {
             requireModule("Файлы", line);
 
             if (args.size() != 1)
-                throw MonteError(line,
-                    "файл_существует() принимает один путь");
+                throw MonteError(
+                    line,
+                    "файл_существует() принимает один путь"
+                );
 
             return Value(fs::exists(
-                safePath(args[0].string(), line)));
+                safePath(args[0].string(), line)
+            ));
         }
 
         // ИЗОБРАЖЕНИЯ
 
-        if (name == "изображение") {
+        if (name == "изображение" ||
+            name == "изображение_путь") {
+
             requireModule("Изображения", line);
 
             if (args.size() != 1)
-                throw MonteError(line,
-                    "изображение() принимает один путь");
+                throw MonteError(
+                    line,
+                    name + "() принимает один путь"
+                );
 
-            fs::path path = resolveImage(args[0].string(), line);
+            fs::path path = resolveImage(
+                args[0].string(), line
+            );
+
             return Value(path.u8string());
         }
 
@@ -1504,42 +1919,44 @@ class Interpreter {
             requireModule("Изображения", line);
 
             if (args.size() != 1)
-                throw MonteError(line,
-                    "изображение_есть() принимает один путь");
+                throw MonteError(
+                    line,
+                    "изображение_есть() принимает один путь"
+                );
 
-            fs::path requested = fs::u8path(args[0].string());
+            fs::path requested = fs::u8path(
+                args[0].string()
+            );
 
             if (!isImageExtension(requested))
                 return Value(false);
 
-            fs::path path = safePath(args[0].string(), line);
+            fs::path path = safePath(
+                args[0].string(), line
+            );
 
             if (!fs::exists(path))
                 return Value(false);
 
-            path = safeExistingPath(args[0].string(), line);
+            path = safeExistingPath(
+                args[0].string(), line
+            );
+
             return Value(fs::is_regular_file(path));
-        }
-
-        if (name == "изображение_путь") {
-            requireModule("Изображения", line);
-
-            if (args.size() != 1)
-                throw MonteError(line,
-                    "изображение_путь() принимает один путь");
-
-            fs::path path = resolveImage(args[0].string(), line);
-            return Value(path.u8string());
         }
 
         if (name == "показать_картинку") {
             requireModule("Изображения", line);
 
             if (args.size() != 1)
-                throw MonteError(line,
-                    "показать_картинку() принимает один путь");
+                throw MonteError(
+                    line,
+                    "показать_картинку() принимает один путь"
+                );
 
-            fs::path path = resolveImage(args[0].string(), line);
+            fs::path path = resolveImage(
+                args[0].string(), line
+            );
 
 #ifdef _WIN32
             HINSTANCE result = ShellExecuteW(
@@ -1552,14 +1969,18 @@ class Interpreter {
             );
 
             if (reinterpret_cast<std::intptr_t>(result) <= 32) {
-                throw MonteError(line,
-                    "Windows не смогла открыть изображение");
+                throw MonteError(
+                    line,
+                    "Windows не смогла открыть изображение"
+                );
             }
 
             return Value(true);
 #else
-            throw MonteError(line,
-                "показать_картинку() поддерживается только в Windows");
+            throw MonteError(
+                line,
+                "показать_картинку() поддерживается только в Windows"
+            );
 #endif
         }
 
@@ -1568,20 +1989,26 @@ class Interpreter {
         auto it = functions.find(name);
 
         if (it == functions.end())
-            throw MonteError(line,
-                "неизвестная функция: " + name);
+            throw MonteError(
+                line,
+                "неизвестная функция: " + name
+            );
 
         if (args.size() != it->second.parameters.size()) {
-            throw MonteError(line,
+            throw MonteError(
+                line,
                 "функция «" + name + "» ожидает " +
                 std::to_string(it->second.parameters.size()) +
                 " аргументов, получено " +
-                std::to_string(args.size()));
+                std::to_string(args.size())
+            );
         }
 
         if (callDepth >= MAX_CALL_DEPTH)
-            throw MonteError(line,
-                "превышена глубина вызовов функций");
+            throw MonteError(
+                line,
+                "превышена глубина вызовов функций"
+            );
 
         auto local =
             std::make_shared<Environment>(it->second.closure);
@@ -1618,8 +2045,10 @@ class Interpreter {
     void executeBlock(const std::vector<StmtPtr>& statements) {
         for (const auto& statement : statements) {
             if (++executedStatements > MAX_STATEMENTS)
-                throw MonteError(statement->line,
-                    "превышен лимит выполненных команд");
+                throw MonteError(
+                    statement->line,
+                    "превышен лимит выполненных команд"
+                );
 
             execute(statement);
         }
@@ -1632,17 +2061,22 @@ class Interpreter {
                 return;
 
             case Stmt::Kind::Print:
-                std::cout << evaluate(s->expression).string() << '\n';
+                std::cout
+                    << evaluate(s->expression).string()
+                    << '\n';
                 return;
 
             case Stmt::Kind::Variable:
                 environment->define(
-                    s->name, evaluate(s->expression));
+                    s->name,
+                    evaluate(s->expression)
+                );
                 return;
 
             case Stmt::Kind::Block: {
                 auto old = environment;
-                environment = std::make_shared<Environment>(old);
+                environment =
+                    std::make_shared<Environment>(old);
 
                 try {
                     executeBlock(s->body);
@@ -1671,8 +2105,10 @@ class Interpreter {
                 try {
                     while (evaluate(s->expression).truthy()) {
                         if (++iterations > MAX_LOOP_ITERATIONS)
-                            throw MonteError(s->line,
-                                "превышен лимит итераций цикла");
+                            throw MonteError(
+                                s->line,
+                                "превышен лимит итераций цикла"
+                            );
 
                         try {
                             executeBlock(s->body);
@@ -1695,14 +2131,21 @@ class Interpreter {
                 double count =
                     evaluate(s->expression).number(s->line);
 
-                if (count < 0 || count > MAX_LOOP_ITERATIONS)
-                    throw MonteError(s->line,
-                        "повтори: количество должно быть от 0 до 100000");
+                if (!std::isfinite(count) ||
+                    count < 0 ||
+                    count > MAX_LOOP_ITERATIONS) {
+                    throw MonteError(
+                        s->line,
+                        "повтори: количество должно быть от 0 до 100000"
+                    );
+                }
 
                 ++loopDepth;
 
                 try {
-                    for (int i = 0; i < static_cast<int>(count); ++i) {
+                    for (int i = 0;
+                         i < static_cast<int>(count);
+                         ++i) {
                         try {
                             executeBlock(s->body);
                         } catch (const ContinueSignal&) {
@@ -1734,30 +2177,45 @@ class Interpreter {
                 throw ReturnSignal(
                     s->expression
                         ? evaluate(s->expression)
-                        : Value());
+                        : Value()
+                );
 
             case Stmt::Kind::Break:
                 if (loopDepth <= 0)
-                    throw MonteError(s->line,
-                        "«стоп» можно использовать только внутри цикла");
+                    throw MonteError(
+                        s->line,
+                        "«стоп» можно использовать только внутри цикла"
+                    );
 
                 throw BreakSignal();
 
             case Stmt::Kind::Continue:
                 if (loopDepth <= 0)
-                    throw MonteError(s->line,
-                        "«пропусти» можно использовать только внутри цикла");
+                    throw MonteError(
+                        s->line,
+                        "«пропусти» можно использовать только внутри цикла"
+                    );
 
                 throw ContinueSignal();
 
             case Stmt::Kind::Input: {
                 if (s->expression)
-                    std::cout << evaluate(s->expression).string();
+                    std::cout
+                        << evaluate(s->expression).string();
 
                 std::string input;
-                std::getline(std::cin, input);
 
-                environment->define(s->name, Value(input));
+                if (!std::getline(std::cin, input))
+                    throw MonteError(
+                        s->line,
+                        "не удалось прочитать ввод"
+                    );
+
+                environment->define(
+                    s->name,
+                    Value(input)
+                );
+
                 return;
             }
 
@@ -1783,8 +2241,10 @@ class Interpreter {
                 }
 
                 if (!found)
-                    throw MonteError(s->line,
-                        "неизвестный модуль: " + s->name);
+                    throw MonteError(
+                        s->line,
+                        "неизвестный модуль: " + s->name
+                    );
 
                 modules[s->name] = true;
                 return;
@@ -1794,33 +2254,72 @@ class Interpreter {
                 requireModule("Файлы", s->line);
 
                 Value filename = evaluate(s->expression);
-                fs::path path = safePath(filename.string(), s->line);
+
+                fs::path path = safeExistingPath(
+                    filename.string(), s->line
+                );
 
                 if (path.extension() != ".mtx")
-                    throw MonteError(s->line,
-                        "импортировать можно только файлы .mtx");
+                    throw MonteError(
+                        s->line,
+                        "импортировать можно только файлы .mtx"
+                    );
 
-                if (!fs::exists(path))
-                    throw MonteError(s->line,
-                        "файл для импорта не найден: " + path.string());
+                if (!fs::is_regular_file(path))
+                    throw MonteError(
+                        s->line,
+                        "импортируемый путь не является файлом"
+                    );
+
+                // Защита от циклического импорта.
+                if (activeImports.count(path))
+                    throw MonteError(
+                        s->line,
+                        "обнаружен циклический импорт: " +
+                        path.string()
+                    );
+
+                auto size = fs::file_size(path);
+
+                if (size > MAX_FILE_SIZE)
+                    throw MonteError(
+                        s->line,
+                        "файл импорта слишком большой"
+                    );
 
                 std::ifstream file(path, std::ios::binary);
 
                 if (!file)
-                    throw MonteError(s->line,
-                        "не удалось открыть файл для импорта");
+                    throw MonteError(
+                        s->line,
+                        "не удалось открыть файл для импорта"
+                    );
 
                 std::ostringstream content;
                 content << file.rdbuf();
 
-                runSource(content.str(), path.string());
+                activeImports.insert(path);
+
+                try {
+                    runSource(
+                        content.str(),
+                        path.string()
+                    );
+                } catch (...) {
+                    activeImports.erase(path);
+                    throw;
+                }
+
+                activeImports.erase(path);
                 return;
             }
         }
     }
 
-    void runSource(const std::string& source,
-                   const std::string& filename) {
+    void runSource(
+        const std::string& source,
+        const std::string& filename
+    ) {
         try {
             Lexer lexer(source);
             auto tokens = lexer.scan();
@@ -1832,18 +2331,26 @@ class Interpreter {
         } catch (const MonteError&) {
             throw;
         } catch (const ReturnSignal&) {
-            throw MonteError(1,
-                "«верни» нельзя использовать вне функции");
+            throw MonteError(
+                1,
+                "«верни» нельзя использовать вне функции"
+            );
         } catch (const BreakSignal&) {
-            throw MonteError(1,
-                "«стоп» нельзя использовать вне цикла");
+            throw MonteError(
+                1,
+                "«стоп» нельзя использовать вне цикла"
+            );
         } catch (const ContinueSignal&) {
-            throw MonteError(1,
-                "«пропусти» нельзя использовать вне цикла");
+            throw MonteError(
+                1,
+                "«пропусти» нельзя использовать вне цикла"
+            );
         } catch (const std::exception& e) {
-            throw MonteError(1,
+            throw MonteError(
+                1,
                 "внутренняя ошибка при выполнении " +
-                filename + ": " + e.what());
+                filename + ": " + e.what()
+            );
         }
     }
 
@@ -1857,21 +2364,53 @@ public:
             fs::absolute(filename).lexically_normal();
 
         if (!fs::exists(fullPath))
-            throw MonteError(1,
-                "файл не найден: " + fullPath.string());
+            throw MonteError(
+                1,
+                "файл не найден: " + fullPath.string()
+            );
 
+        if (!fs::is_regular_file(fullPath))
+            throw MonteError(
+                1,
+                "указанный путь не является файлом"
+            );
+
+        fullPath = fs::canonical(fullPath);
         projectRoot = fullPath.parent_path();
+
+        auto size = fs::file_size(fullPath);
+
+        if (size > MAX_FILE_SIZE)
+            throw MonteError(
+                1,
+                "файл программы слишком большой (лимит 16 МБ)"
+            );
 
         std::ifstream file(fullPath, std::ios::binary);
 
         if (!file)
-            throw MonteError(1,
-                "не удалось прочитать файл: " + fullPath.string());
+            throw MonteError(
+                1,
+                "не удалось прочитать файл: " +
+                fullPath.string()
+            );
 
         std::ostringstream source;
         source << file.rdbuf();
 
-        runSource(source.str(), fullPath.string());
+        activeImports.insert(fullPath);
+
+        try {
+            runSource(
+                source.str(),
+                fullPath.string()
+            );
+        } catch (...) {
+            activeImports.erase(fullPath);
+            throw;
+        }
+
+        activeImports.erase(fullPath);
     }
 };
 
@@ -1879,8 +2418,13 @@ public:
 // ТОЧКА ВХОДА
 // ============================================================
 
-int main(int argc, char* argv[]) {
-    std::cout << "MONTE v0.4\n";
+#ifdef _WIN32
+
+int wmain(int argc, wchar_t* argv[]) {
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+
+    std::cout << "MONTE v0.5\n";
     std::cout << "Язык программирования MONTE\n\n";
 
     if (argc < 2) {
@@ -1892,7 +2436,7 @@ int main(int argc, char* argv[]) {
 
     int fileArgument = 1;
 
-    if (std::string(argv[1]) == "запуск")
+    if (std::wstring(argv[1]) == L"запуск")
         fileArgument = 2;
 
     if (argc <= fileArgument) {
@@ -1901,7 +2445,7 @@ int main(int argc, char* argv[]) {
     }
 
     try {
-        fs::path file = fs::u8path(argv[fileArgument]);
+        fs::path file(argv[fileArgument]);
 
         Interpreter interpreter(file.parent_path());
         interpreter.runFile(file);
@@ -1915,3 +2459,33 @@ int main(int argc, char* argv[]) {
         return 1;
     }
 }
+
+#else
+
+int main(int argc, char* argv[]) {
+    std::cout << "MONTE v0.5\n";
+    std::cout << "Язык программирования MONTE\n\n";
+
+    if (argc < 2) {
+        std::cout << "Использование:\n";
+        std::cout << "  monte программа.mtx\n";
+        return 0;
+    }
+
+    try {
+        fs::path file = fs::u8path(argv[1]);
+
+        Interpreter interpreter(file.parent_path());
+        interpreter.runFile(file);
+
+        return 0;
+    } catch (const MonteError& e) {
+        std::cerr << errorText(e) << '\n';
+        return 1;
+    } catch (const std::exception& e) {
+        std::cerr << "MONTE: " << e.what() << '\n';
+        return 1;
+    }
+}
+
+#endif
