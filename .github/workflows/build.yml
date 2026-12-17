@@ -23,29 +23,43 @@ jobs:
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-raylib
             mingw-w64-ucrt-x86_64-glfw
+            mingw-w64-ucrt-x86_64-pkgconf
 
       - name: Compile MONTE
         shell: msys2 {0}
         run: |
           mkdir -p dist
 
+          echo "=== Raylib linker flags ==="
+          pkg-config --cflags --libs raylib
+
           g++ monte.cpp \
             -std=c++17 \
             -O2 \
+            -static \
+            -static-libgcc \
+            -static-libstdc++ \
             -o dist/monte.exe \
-            -lraylib \
-            -lglfw3 \
+            $(pkg-config --libs raylib) \
             -lopengl32 \
             -lgdi32 \
             -lwinmm
 
-      - name: Copy runtime libraries
+      - name: Copy required DLL files
         shell: msys2 {0}
         run: |
-          cp /ucrt64/bin/glfw3.dll dist/
-          cp /ucrt64/bin/libwinpthread-1.dll dist/ || true
+          ldd dist/monte.exe || true
 
-      - name: Create game
+          for dll in $(ldd dist/monte.exe | grep -oE '/ucrt64/bin/[^ ]+\.dll' || true); do
+            cp "$dll" dist/
+          done
+
+          cp /ucrt64/bin/glfw3.dll dist/ 2>/dev/null || true
+          cp /ucrt64/bin/libwinpthread-1.dll dist/ 2>/dev/null || true
+          cp /ucrt64/bin/libgcc_s_seh-1.dll dist/ 2>/dev/null || true
+          cp /ucrt64/bin/libstdc++-6.dll dist/ 2>/dev/null || true
+
+      - name: Create MONTE CUBE game
         shell: pwsh
         run: |
           @'
