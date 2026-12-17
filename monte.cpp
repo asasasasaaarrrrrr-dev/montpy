@@ -1,175 +1,568 @@
-#include <windows.h>
+
 #include <iostream>
 #include <fstream>
 #include <sstream>
 #include <string>
-#include <unordered_map>
 #include <vector>
+#include <unordered_map>
+#include <variant>
+#include <stdexcept>
+#include <cmath>
+#include <cstdlib>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 using namespace std;
 
-static unordered_map<string, string> variables;
+using Value = variant<monostate, double, string, bool>;
 
-static string trim(const string& s) {
-    const size_t first = s.find_first_not_of(" \t\r\n");
-    if (first == string::npos) return "";
-    const size_t last = s.find_last_not_of(" \t\r\n");
-    return s.substr(first, last - first + 1);
+struct Token {
+    string text;
+    int line;
+};
+
+static string valueToString(const Value& v) {
+    if (holds_alternative<monostate>(v)) return "пусто";
+    if (holds_alternative<string>(v)) return get<string>(v);
+    if (holds_alternative<bool>(v)) return get<bool>(v) ? "да" : "нет";
+
+    double n = get<double>(v);
+    if (n == floor(n)) return to_string((long long)n);
+
+    ostringstream out;
+    out << n;
+    return out.str();
 }
 
-static string getValue(string s) {
-    s = trim(s);
-    if (s.size() >= 2 && s.front() == '"' && s.back() == '"')
-        return s.substr(1, s.size() - 2);
-
-    const auto it = variables.find(s);
-    if (it != variables.end()) return it->second;
-    return s;
+static double toNumber(const Value& v) {
+    if (holds_alternative<double>(v)) return get<double>(v);
+    if (holds_alternative<bool>(v)) return get<bool>(v) ? 1.0 : 0.0;
+    if (holds_alternative<string>(v)) {
+        try {
+            return stod(get<string>(v));
+        } catch (...) {
+            throw runtime_error("строку нельзя преобразовать в число");
+        }
+    }
+    return 0.0;
 }
 
-static bool evaluateCondition(const string& condition) {
-    const size_t op = condition.find("==");
-    if (op != string::npos) {
-        return getValue(condition.substr(0, op)) ==
-               getValue(condition.substr(op + 2));
-    }
-
-    const size_t ne = condition.find("!=");
-    if (ne != string::npos) {
-        return getValue(condition.substr(0, ne)) !=
-               getValue(condition.substr(ne + 2));
-    }
-
-    cerr << "Ошибка MONTE: пока поддерживаются только == и != в условиях.\n";
+static bool truthy(const Value& v) {
+    if (holds_alternative<monostate>(v)) return false;
+    if (holds_alternative<bool>(v)) return get<bool>(v);
+    if (holds_alternative<double>(v)) return get<double>(v) != 0;
+    if (holds_alternative<string>(v)) return !get<string>(v).empty();
     return false;
 }
 
-static int findBlockEnd(const vector<string>& lines, int start, int end) {
-    int depth = 1;
-    for (int i = start; i < end; ++i) {
-        for (char c : lines[i]) {
-            if (c == '{') ++depth;
-            else if (c == '}') --depth;
-        }
-        if (depth == 0) return i;
+class Interpreter {
+    vector<Token> tokens;
+    size_t pos = 0;
+    unordered_map<string, Value> variables;
+    int currentLine = 1;
+
+    const Token& peek(size_t offset = 0) const {
+        static Token endToken{"", 1};
+        if (pos + offset >= tokens.size()) return endToken;
+        return tokens[pos + offset];
     }
-    return -1;
-}
 
-static void execute(const vector<string>& lines, int start, int end) {
-    for (int i = start; i < end; ++i) {
-        string line = trim(lines[i]);
-        if (line.empty() || line[0] == '#') continue;
+    bool check(const string& s) const {
+        return peek().text == s;
+    }
 
-        if (line.rfind("если ", 0) == 0) {
-            const size_t brace = line.find('{');
-            if (brace == string::npos) {
-                cerr << "Ошибка MONTE, строка " << i + 1
-                     << ": после условия ожидалась {\n";
+    bool match(const string& s) {
+        if (check(s)) {
+            currentLine = peek().line;
+            ++pos;
+            return true;
+        }
+        return false;
+    }
+
+    Token consume() {
+        Token t = peek();
+        if (pos < tokens.size()) ++pos;
+        currentLine = t.line;
+        return t;
+    }
+
+    [[noreturn]] void error(const string& message) const {
+        throw runtime_error("строка " + to_string(currentLine) + ": " + message);
+    }
+
+    void skipNewlines() {
+        while (match("\n") || match(";")) {}
+    }
+
+    bool atEnd() const {
+        return peek().text.empty();
+    }
+
+    static bool isIdentifierStart(unsigned char c) {
+        return isalpha(c) || c == '_' || c >= 128;
+    }
+
+    static bool isIdentifierPart(unsigned char c) {
+        return isalnum(c) || c == '_' || c >= 128;
+    }
+
+    void tokenize(const string& source) {
+        tokens.clear();
+        int line = 1;
+
+        for (size_t i = 0; i < source.size();) {
+            unsigned char c = static_cast<unsigned char>(source[i]);
+
+            if (c == ' ' || c == '\t' || c == '\r') {
+                ++i;
                 continue;
             }
 
-            const int blockEnd = findBlockEnd(lines, i + 1, end);
-            if (blockEnd == -1) {
-                cerr << "Ошибка MONTE, строка " << i + 1
-                     << ": блок не закрыт символом }\n";
-                return;
+            if (c == '\n') {
+                tokens.push_back({"\n", line});
+                ++line;
+                ++i;
+                continue;
             }
 
-            const string condition = trim(line.substr(5, brace - 5));
-            int next = blockEnd + 1;
-            while (next < end && trim(lines[next]).empty()) ++next;
+            if (c == '#' || (c == '/' && i + 1 < source.size() && source[i + 1] == '/')) {
+                while (i < source.size() && source[i] != '\n') ++i;
+                continue;
+            }
 
-            int elseEnd = -1;
-            bool hasElse = false;
-            if (next < end && trim(lines[next]).rfind("иначе", 0) == 0) {
-                hasElse = true;
-                elseEnd = findBlockEnd(lines, next + 1, end);
-                if (elseEnd == -1) {
-                    cerr << "Ошибка MONTE, строка " << next + 1
-                         << ": блок иначе не закрыт символом }\n";
-                    return;
+            if (c == '"' || c == '\'') {
+                char quote = static_cast<char>(c);
+                int startLine = line;
+                ++i;
+                string value;
+                bool closed = false;
+
+                while (i < source.size()) {
+                    char ch = source[i++];
+
+                    if (ch == quote) {
+                        closed = true;
+                        break;
+                    }
+
+                    if (ch == '\n') {
+                        ++line;
+                        value += '\n';
+                        continue;
+                    }
+
+                    if (ch == '\\' && i < source.size()) {
+                        char escaped = source[i++];
+                        if (escaped == 'n') value += '\n';
+                        else if (escaped == 't') value += '\t';
+                        else if (escaped == 'r') value += '\r';
+                        else value += escaped;
+                    } else {
+                        value += ch;
+                    }
+                }
+
+                if (!closed) {
+                    currentLine = startLine;
+                    error("незакрытая строка");
+                }
+
+                tokens.push_back({"\"" + value, startLine});
+                continue;
+            }
+
+            if (isdigit(c) || (c == '.' && i + 1 < source.size() && isdigit((unsigned char)source[i + 1]))) {
+                size_t start = i++;
+                while (i < source.size() &&
+                       (isdigit((unsigned char)source[i]) || source[i] == '.')) ++i;
+                tokens.push_back({source.substr(start, i - start), line});
+                continue;
+            }
+
+            if (isIdentifierStart(c)) {
+                size_t start = i++;
+                while (i < source.size() && isIdentifierPart((unsigned char)source[i])) ++i;
+                tokens.push_back({source.substr(start, i - start), line});
+                continue;
+            }
+
+            string op(1, static_cast<char>(c));
+            if (i + 1 < source.size()) {
+                string two = source.substr(i, 2);
+                if (two == "==" || two == "!=" || two == "<=" ||
+                    two == ">=" || two == "&&" || two == "||") {
+                    op = two;
+                    ++i;
                 }
             }
 
-            if (evaluateCondition(condition))
-                execute(lines, i + 1, blockEnd);
-            else if (hasElse)
-                execute(lines, next + 1, elseEnd);
-
-            i = hasElse ? elseEnd : blockEnd;
-            continue;
+            tokens.push_back({op, line});
+            ++i;
         }
 
-        if (line == "}") continue;
-        if (line.rfind("иначе", 0) == 0) continue;
-
-        if (line.rfind("пиши ", 0) == 0) {
-            cout << getValue(line.substr(5)) << '\n';
-            continue;
-        }
-
-        if (line.rfind("спроси ", 0) == 0) {
-            const string name = trim(line.substr(7));
-            cout << name << ": ";
-            string input;
-            getline(cin, input);
-            variables[name] = input;
-            continue;
-        }
-
-        if (line.rfind("пусть ", 0) == 0)
-            line = trim(line.substr(6));
-
-        const size_t eq = line.find('=');
-        if (eq != string::npos &&
-            (eq + 1 == line.size() || line[eq + 1] != '=')) {
-            const string name = trim(line.substr(0, eq));
-            const string val = trim(line.substr(eq + 1));
-            if (name.empty()) {
-                cerr << "Ошибка MONTE, строка " << i + 1
-                     << ": не указано имя переменной\n";
-                continue;
-            }
-            variables[name] = getValue(val);
-            continue;
-        }
-
-        cerr << "Ошибка MONTE, строка " << i + 1
-             << ": неизвестная команда: " << line << '\n';
+        tokens.push_back({"", line});
+        pos = 0;
     }
-}
+
+    Value primary() {
+        if (match("(")) {
+            Value v = expression();
+            if (!match(")")) error("ожидалась ')'");
+            return v;
+        }
+
+        if (match("-")) return -toNumber(primary());
+        if (match("не") || match("!")) return !truthy(primary());
+
+        Token t = consume();
+
+        if (t.text.empty()) error("ожидалось выражение");
+
+        if (t.text[0] == '"') return t.text.substr(1);
+
+        if (isdigit((unsigned char)t.text[0]) ||
+            (t.text.size() > 1 && t.text[0] == '.' && isdigit((unsigned char)t.text[1]))) {
+            try {
+                return stod(t.text);
+            } catch (...) {
+                error("неверное число");
+            }
+        }
+
+        if (t.text == "да" || t.text == "true") return true;
+        if (t.text == "нет" || t.text == "false") return false;
+        if (t.text == "пусто" || t.text == "null") return monostate{};
+
+        auto it = variables.find(t.text);
+        if (it == variables.end()) error("неизвестная переменная: " + t.text);
+        return it->second;
+    }
+
+    Value multiply() {
+        Value left = primary();
+
+        while (check("*") || check("/") || check("%")) {
+            string op = consume().text;
+            Value right = primary();
+            double a = toNumber(left);
+            double b = toNumber(right);
+
+            if ((op == "/" || op == "%") && b == 0)
+                error("деление на ноль");
+
+            if (op == "*") left = a * b;
+            else if (op == "/") left = a / b;
+            else left = fmod(a, b);
+        }
+
+        return left;
+    }
+
+    Value addition() {
+        Value left = multiply();
+
+        while (check("+") || check("-")) {
+            string op = consume().text;
+            Value right = multiply();
+
+            if (op == "+") {
+                if (holds_alternative<string>(left) || holds_alternative<string>(right))
+                    left = valueToString(left) + valueToString(right);
+                else
+                    left = toNumber(left) + toNumber(right);
+            } else {
+                left = toNumber(left) - toNumber(right);
+            }
+        }
+
+        return left;
+    }
+
+    Value comparison() {
+        Value left = addition();
+
+        while (check("<") || check(">") || check("<=") || check(">=")) {
+            string op = consume().text;
+            Value right = addition();
+
+            if (holds_alternative<string>(left) && holds_alternative<string>(right)) {
+                string a = get<string>(left);
+                string b = get<string>(right);
+                if (op == "<") left = a < b;
+                else if (op == ">") left = a > b;
+                else if (op == "<=") left = a <= b;
+                else left = a >= b;
+            } else {
+                double a = toNumber(left), b = toNumber(right);
+                if (op == "<") left = a < b;
+                else if (op == ">") left = a > b;
+                else if (op == "<=") left = a <= b;
+                else left = a >= b;
+            }
+        }
+
+        return left;
+    }
+
+    Value equality() {
+        Value left = comparison();
+
+        while (check("==") || check("!=")) {
+            string op = consume().text;
+            Value right = comparison();
+            bool equal;
+
+            if (left.index() == right.index()) {
+                if (holds_alternative<monostate>(left)) equal = true;
+                else if (holds_alternative<double>(left))
+                    equal = get<double>(left) == get<double>(right);
+                else if (holds_alternative<string>(left))
+                    equal = get<string>(left) == get<string>(right);
+                else equal = get<bool>(left) == get<bool>(right);
+            } else {
+                equal = valueToString(left) == valueToString(right);
+            }
+
+            left = (op == "==") ? equal : !equal;
+        }
+
+        return left;
+    }
+
+    Value logicalAnd() {
+        Value left = equality();
+
+        while (check("и") || check("&&")) {
+            consume();
+            Value right = equality();
+            left = truthy(left) && truthy(right);
+        }
+
+        return left;
+    }
+
+    Value expression() {
+        Value left = logicalAnd();
+
+        while (check("или") || check("||")) {
+            consume();
+            Value right = logicalAnd();
+            left = truthy(left) || truthy(right);
+        }
+
+        return left;
+    }
+
+    size_t findBlockEnd(size_t start) {
+        int depth = 1;
+
+        for (size_t i = start; i < tokens.size(); ++i) {
+            if (tokens[i].text == "{") ++depth;
+            else if (tokens[i].text == "}") {
+                --depth;
+                if (depth == 0) return i;
+            }
+        }
+
+        currentLine = peek().line;
+        error("не найдена закрывающая '}'");
+    }
+
+    pair<size_t, size_t> readBlock() {
+        if (!match("{")) error("ожидалась '{'");
+
+        size_t start = pos;
+        size_t end = findBlockEnd(start);
+        pos = end + 1;
+        return {start, end};
+    }
+
+    void executeRange(size_t start, size_t end) {
+        size_t oldPos = pos;
+        pos = start;
+
+        while (pos < end) {
+            skipNewlines();
+            if (pos >= end) break;
+            statement();
+        }
+
+        pos = oldPos;
+    }
+
+    Value evaluateRange(size_t start, size_t end) {
+        size_t oldPos = pos;
+        pos = start;
+        Value result = expression();
+
+        if (pos != end) {
+            currentLine = peek().line;
+            error("лишний текст в выражении");
+        }
+
+        pos = oldPos;
+        return result;
+    }
+
+    void statement() {
+        skipNewlines();
+        if (atEnd() || check("}")) return;
+
+        if (match("пиши")) {
+            do {
+                cout << valueToString(expression());
+                if (check(",")) {
+                    consume();
+                    cout << " ";
+                } else {
+                    break;
+                }
+            } while (true);
+
+            cout << '\n';
+            return;
+        }
+
+        if (match("спроси")) {
+            Token name = consume();
+            if (name.text.empty() || !isIdentifierStart((unsigned char)name.text[0]))
+                error("после 'спроси' укажи имя переменной");
+
+            if (check("\"")) {
+                cout << get<string>(primary());
+            }
+
+            string input;
+            if (!getline(cin, input)) input.clear();
+            variables[name.text] = input;
+            return;
+        }
+
+        if (match("если")) {
+            size_t conditionStart = pos;
+            expression();
+            size_t conditionEnd = pos;
+
+            auto yesBlock = readBlock();
+
+            skipNewlines();
+            pair<size_t, size_t> noBlock{0, 0};
+            bool hasElse = false;
+
+            if (match("иначе")) {
+                skipNewlines();
+                noBlock = readBlock();
+                hasElse = true;
+            }
+
+            bool result = truthy(evaluateRange(conditionStart, conditionEnd));
+
+            if (result) executeRange(yesBlock.first, yesBlock.second);
+            else if (hasElse) executeRange(noBlock.first, noBlock.second);
+
+            return;
+        }
+
+        if (match("пока")) {
+            size_t conditionStart = pos;
+            expression();
+            size_t conditionEnd = pos;
+
+            auto body = readBlock();
+            int iterations = 0;
+
+            while (truthy(evaluateRange(conditionStart, conditionEnd))) {
+                if (++iterations > 100000)
+                    error("превышен лимит 100000 повторений цикла");
+
+                executeRange(body.first, body.second);
+            }
+
+            return;
+        }
+
+        if (match("пусть")) {
+            Token name = consume();
+            if (name.text.empty() || !isIdentifierStart((unsigned char)name.text[0]))
+                error("ожидалось имя переменной");
+
+            if (!match("=")) error("ожидался '=' после имени переменной");
+            variables[name.text] = expression();
+            return;
+        }
+
+        if (!peek().text.empty() &&
+            isIdentifierStart((unsigned char)peek().text[0]) &&
+            peek(1).text == "=") {
+            string name = consume().text;
+            consume();
+            variables[name] = expression();
+            return;
+        }
+
+        error("неизвестная команда: " + peek().text);
+    }
+
+public:
+    void run(const string& source) {
+        tokenize(source);
+
+        try {
+            while (!atEnd()) {
+                skipNewlines();
+                if (atEnd()) break;
+                statement();
+            }
+        } catch (const exception& e) {
+            cerr << "\nОшибка MONTE: " << e.what() << '\n';
+            throw;
+        }
+    }
+};
 
 int main(int argc, char* argv[]) {
+#ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
-    SetConsoleTitleW(L"MONTE — язык программирования");
+#endif
 
-    cout << "MONTE v0.1\n";
-
-    if (argc < 2) {
-        cout << "Использование: monte запуск файл.мтх\n";
-        return 0;
-    }
+    cout << "MONTE v0.2\n";
 
     string filename;
-    if (argc >= 3 && string(argv[1]) == "запуск")
-        filename = argv[2];
-    else
-        filename = argv[1];
 
-    ifstream file(filename);
+    if (argc >= 2) {
+        if (string(argv[1]) == "запуск" && argc >= 3)
+            filename = argv[2];
+        else
+            filename = argv[1];
+    }
+
+    if (filename.empty()) {
+        cout << "Использование: monte запуск файл.mtx\n";
+        return 1;
+    }
+
+    ifstream file(filename, ios::binary);
     if (!file) {
         cerr << "Ошибка MONTE: не удалось открыть файл: " << filename << '\n';
         return 1;
     }
 
-    vector<string> lines;
-    string line;
-    while (getline(file, line)) lines.push_back(line);
+    string source((istreambuf_iterator<char>(file)), istreambuf_iterator<char>());
 
     cout << "Запуск программы...\n\n";
-    execute(lines, 0, static_cast<int>(lines.size()));
+
+    try {
+        Interpreter monte;
+        monte.run(source);
+    } catch (...) {
+        cout << "\nПрограмма остановлена из-за ошибки.\n";
+        return 1;
+    }
+
     cout << "\nПрограмма завершена.\n";
     return 0;
 }
