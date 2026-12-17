@@ -16,6 +16,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <utility>
 
 namespace fs = std::filesystem;
 
@@ -330,27 +331,35 @@ public:
                     break;
 
                 case '=':
-                    add(tokens, match('=') ? TokenType::EqualEqual
-                                           : TokenType::Equal,
-                        match('\0') ? "" : "=", tokenLine);
+                    if (match('=')) {
+                        add(tokens, TokenType::EqualEqual, "==", tokenLine);
+                    } else {
+                        add(tokens, TokenType::Equal, "=", tokenLine);
+                    }
                     break;
 
                 case '!':
-                    add(tokens, match('=') ? TokenType::BangEqual
-                                           : TokenType::Bang,
-                        "!", tokenLine);
+                    if (match('=')) {
+                        add(tokens, TokenType::BangEqual, "!=", tokenLine);
+                    } else {
+                        add(tokens, TokenType::Bang, "!", tokenLine);
+                    }
                     break;
 
                 case '<':
-                    add(tokens, match('=') ? TokenType::LessEqual
-                                           : TokenType::Less,
-                        "<", tokenLine);
+                    if (match('=')) {
+                        add(tokens, TokenType::LessEqual, "<=", tokenLine);
+                    } else {
+                        add(tokens, TokenType::Less, "<", tokenLine);
+                    }
                     break;
 
                 case '>':
-                    add(tokens, match('=') ? TokenType::GreaterEqual
-                                           : TokenType::Greater,
-                        ">", tokenLine);
+                    if (match('=')) {
+                        add(tokens, TokenType::GreaterEqual, ">=", tokenLine);
+                    } else {
+                        add(tokens, TokenType::Greater, ">", tokenLine);
+                    }
                     break;
 
                 case '&':
@@ -1056,6 +1065,9 @@ struct Function {
 
 struct ReturnSignal {
     Value value;
+
+    explicit ReturnSignal(Value v)
+        : value(std::move(v)) {}
 };
 
 struct BreakSignal {};
@@ -1186,7 +1198,7 @@ class Interpreter {
             case Expr::Kind::Unary: {
                 Value value = evaluate(e->right);
 
-                if (e->text == "-" )
+                if (e->text == "-")
                     return Value(-value.number(e->line));
 
                 if (e->text == "не" || e->text == "!")
