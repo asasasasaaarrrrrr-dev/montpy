@@ -1,207 +1,488 @@
 
+#include "raylib.h"
+
 #include <iostream>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
-#include <map>
-#include <memory>
 #include <stdexcept>
-#include <algorithm>
-#include <cctype>
+#include <cmath>
 
 #ifdef _WIN32
 #include <windows.h>
 #endif
 
-using namespace std;
+struct Block {
+    Vector3 position;
+    Vector3 size;
+};
 
-class Monte {
+class MonteGame {
 private:
-    map<string, string> variables;
-    vector<string> modules;
-    bool running = true;
+    std::string title = "MONTE CUBE";
 
-    string trim(string s) {
-        size_t a = s.find_first_not_of(" \t\r\n");
-        if (a == string::npos) return "";
-        size_t b = s.find_last_not_of(" \t\r\n");
-        return s.substr(a, b - a + 1);
+    bool has3D = false;
+    bool started = false;
+    bool grounded = false;
+    bool won = false;
+    bool mouseCaptured = false;
+
+    Vector3 player = {0, 0.5f, 2};
+    Vector3 spawn = {0, 0.5f, 2};
+    Vector3 velocity = {0, 0, 0};
+
+    float playerSize = 1.0f;
+    float speed = 7.0f;
+    float jumpPower = 9.0f;
+
+    float yaw = 0.0f;
+    float pitch = -10.0f;
+    float mouseSensitivity = 0.12f;
+
+    int deaths = 0;
+
+    std::vector<Block> platforms;
+    std::vector<Block> hazards;
+
+    Block finish = {
+        {-1, 0.5f, -29},
+        {2, 2, 2}
+    };
+
+    static bool overlap(
+        float aMin, float aMax,
+        float bMin, float bMax
+    ) {
+        return aMax > bMin && aMin < bMax;
     }
 
-    bool hasModule(const string& name) {
-        return find(modules.begin(), modules.end(), name) != modules.end();
+    bool intersects(
+        Vector3 a, Vector3 as,
+        Vector3 b, Vector3 bs
+    ) {
+        return
+            overlap(a.x - as.x / 2, a.x + as.x / 2,
+                    b.x - bs.x / 2, b.x + bs.x / 2) &&
+            overlap(a.y - as.y / 2, a.y + as.y / 2,
+                    b.y - bs.y / 2, b.y + bs.y / 2) &&
+            overlap(a.z - as.z / 2, a.z + as.z / 2,
+                    b.z - bs.z / 2, b.z + bs.z / 2);
     }
 
-    string value(string s) {
-        s = trim(s);
-
-        if (s.size() >= 2 && s.front() == '"' && s.back() == '"')
-            return s.substr(1, s.size() - 2);
-
-        if (variables.count(s))
-            return variables[s];
-
-        return s;
+    void resetPlayer() {
+        player = spawn;
+        velocity = {0, 0, 0};
+        grounded = false;
+        yaw = 0;
+        pitch = -10;
+        deaths++;
     }
 
-    void requireModule(const string& name) {
-        if (!hasModule(name))
-            throw runtime_error("Модуль не подключён: " + name);
-    }
+    void loadScript(const std::string& filename) {
+        std::ifstream file(filename);
 
-    void execute(const string& source) {
-        istringstream input(source);
-        string line;
+        if (!file)
+            throw std::runtime_error(
+                "Не удалось открыть: " + filename
+            );
 
-        while (running && getline(input, line)) {
-            line = trim(line);
+        std::string line;
 
-            if (line.empty() || line[0] == '#')
+        while (std::getline(file, line)) {
+            std::istringstream input(line);
+            std::string command;
+
+            if (!(input >> command))
                 continue;
 
-            if (line.rfind("добавить ", 0) == 0) {
-                string module = trim(line.substr(17));
+            if (command[0] == '#')
+                continue;
 
-                if (module != "3D" &&
-                    module != "Windows" &&
-                    module != "Окна" &&
-                    module != "Файлы" &&
-                    module != "Безопасность") {
-                    throw runtime_error("Неизвестный модуль: " + module);
+            if (command == "добавить") {
+                std::string module;
+                input >> module;
+
+                if (module == "3D")
+                    has3D = true;
+                else
+                    throw std::runtime_error(
+                        "Неизвестный модуль: " + module
+                    );
+            }
+            else if (command == "игра") {
+                std::string action;
+                input >> action;
+
+                if (action == "создать") {
+                    std::getline(input, title);
+                    if (!title.empty() && title.front() == ' ')
+                        title.erase(0, 1);
+
+                    if (title.size() >= 2 &&
+                        title.front() == '"' &&
+                        title.back() == '"') {
+                        title = title.substr(1, title.size() - 2);
+                    }
                 }
-
-                modules.push_back(module);
-                cout << "[MONTE] Модуль подключён: " << module << '\n';
-                continue;
+                else if (action == "запустить") {
+                    started = true;
+                }
             }
+            else if (command == "игрок") {
+                std::string action;
+                input >> action;
 
-            if (line.rfind("пиши ", 0) == 0) {
-                cout << value(line.substr(9)) << '\n';
-                continue;
+                if (action == "создать") {
+                    input >> spawn.x >> spawn.y >> spawn.z;
+                    player = spawn;
+                }
             }
+            else if (command == "платформа") {
+                Block b;
 
-            if (line.rfind("пусть ", 0) == 0) {
-                string expression = line.substr(9);
-                size_t eq = expression.find('=');
-
-                if (eq == string::npos)
-                    throw runtime_error("Ожидалось '=' при создании переменной");
-
-                string name = trim(expression.substr(0, eq));
-                string val = trim(expression.substr(eq + 1));
-
-                variables[name] = value(val);
-                continue;
+                if (input >> b.position.x
+                          >> b.position.y
+                          >> b.position.z
+                          >> b.size.x
+                          >> b.size.y
+                          >> b.size.z) {
+                    platforms.push_back(b);
+                }
             }
+            else if (command == "опасность") {
+                Block b;
 
-            if (line.find(" = ") != string::npos) {
-                size_t eq = line.find(" = ");
-                string name = trim(line.substr(0, eq));
-                string val = trim(line.substr(eq + 3));
-
-                variables[name] = value(val);
-                continue;
+                if (input >> b.position.x
+                          >> b.position.y
+                          >> b.position.z
+                          >> b.size.x
+                          >> b.size.y
+                          >> b.size.z) {
+                    hazards.push_back(b);
+                }
             }
-
-            if (line.rfind("спроси ", 0) == 0) {
-                string name = trim(line.substr(12));
-                cout << "> ";
-                getline(cin, variables[name]);
-                continue;
+            else if (command == "финиш") {
+                input >> finish.position.x
+                      >> finish.position.y
+                      >> finish.position.z
+                      >> finish.size.x
+                      >> finish.size.y
+                      >> finish.size.z;
             }
-
-            if (line == "стоп") {
-                running = false;
-                continue;
+            else {
+                throw std::runtime_error(
+                    "Неизвестная команда: " + command
+                );
             }
+        }
 
-            if (line.rfind("окно создать ", 0) == 0) {
-                requireModule("Окна");
-                string title = value(line.substr(25));
+        if (!has3D)
+            throw std::runtime_error(
+                "Подключи модуль: добавить 3D"
+            );
 
-#ifdef _WIN32
-                MessageBoxA(nullptr, "Окно MONTE создано",
-                            title.c_str(), MB_OK | MB_ICONINFORMATION);
-#else
-                cout << "[ОКНО] " << title << '\n';
-#endif
-                continue;
+        if (!started)
+            throw std::runtime_error(
+                "Добавь команду: игра запустить"
+            );
+
+        if (platforms.empty())
+            throw std::runtime_error(
+                "В игре нет платформ"
+            );
+    }
+
+    void update(float dt) {
+        if (won)
+            return;
+
+        // Захват мыши
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+            !mouseCaptured) {
+            mouseCaptured = true;
+            DisableCursor();
+        }
+
+        // Освобождение мыши
+        if (IsKeyPressed(KEY_ESCAPE)) {
+            mouseCaptured = false;
+            EnableCursor();
+        }
+
+        // Вращение камеры мышью
+        if (mouseCaptured) {
+            Vector2 mouse = GetMouseDelta();
+
+            yaw -= mouse.x * mouseSensitivity;
+            pitch -= mouse.y * mouseSensitivity;
+
+            if (pitch < -85) pitch = -85;
+            if (pitch > 85) pitch = 85;
+        }
+
+        // WASD
+        float moveX = 0;
+        float moveZ = 0;
+
+        if (IsKeyDown(KEY_A)) moveX -= 1;
+        if (IsKeyDown(KEY_D)) moveX += 1;
+        if (IsKeyDown(KEY_W)) moveZ += 1;
+        if (IsKeyDown(KEY_S)) moveZ -= 1;
+
+        float yawRad = yaw * DEG2RAD;
+
+        float forwardX = sinf(yawRad);
+        float forwardZ = -cosf(yawRad);
+
+        float rightX = cosf(yawRad);
+        float rightZ = sinf(yawRad);
+
+        float dx = rightX * moveX + forwardX * moveZ;
+        float dz = rightZ * moveX + forwardZ * moveZ;
+
+        float len = sqrtf(dx * dx + dz * dz);
+
+        if (len > 0) {
+            dx /= len;
+            dz /= len;
+        }
+
+        float currentSpeed =
+            IsKeyDown(KEY_LEFT_SHIFT) ? speed * 1.7f : speed;
+
+        player.x += dx * currentSpeed * dt;
+        player.z += dz * currentSpeed * dt;
+
+        // Прыжок
+        if (IsKeyPressed(KEY_SPACE) && grounded) {
+            velocity.y = jumpPower;
+            grounded = false;
+        }
+
+        // Гравитация
+        float oldBottom = player.y - playerSize / 2;
+
+        velocity.y -= 22.0f * dt;
+        player.y += velocity.y * dt;
+
+        grounded = false;
+
+        // Столкновение с платформами
+        if (velocity.y <= 0) {
+            for (const Block& p : platforms) {
+                float top = p.position.y + p.size.y / 2;
+                float bottom = player.y - playerSize / 2;
+
+                bool insideX = overlap(
+                    player.x - playerSize / 2,
+                    player.x + playerSize / 2,
+                    p.position.x - p.size.x / 2,
+                    p.position.x + p.size.x / 2
+                );
+
+                bool insideZ = overlap(
+                    player.z - playerSize / 2,
+                    player.z + playerSize / 2,
+                    p.position.z - p.size.z / 2,
+                    p.position.z + p.size.z / 2
+                );
+
+                if (insideX && insideZ &&
+                    oldBottom >= top - 0.08f &&
+                    bottom <= top) {
+
+                    player.y = top + playerSize / 2;
+                    velocity.y = 0;
+                    grounded = true;
+                }
             }
+        }
 
-            if (line.rfind("3D сцена создать", 0) == 0) {
-                requireModule("3D");
-                cout << "[3D] Сцена подготовлена.\n";
-                cout << "[3D] Для настоящего рендеринга потребуется графический движок.\n";
-                continue;
+        // Опасные блоки
+        for (const Block& h : hazards) {
+            if (intersects(
+                player,
+                {playerSize, playerSize, playerSize},
+                h.position,
+                h.size
+            )) {
+                resetPlayer();
+                return;
             }
+        }
 
-            if (line.rfind("файл прочитать ", 0) == 0) {
-                requireModule("Файлы");
-                string path = value(line.substr(27));
+        // Финиш
+        if (intersects(
+            player,
+            {playerSize, playerSize, playerSize},
+            finish.position,
+            finish.size
+        )) {
+            won = true;
+            mouseCaptured = false;
+            EnableCursor();
+        }
 
-                if (path.find("..") != string::npos)
-                    throw runtime_error("Выход за пределы проекта запрещён");
-
-                ifstream file(path);
-                if (!file)
-                    throw runtime_error("Не удалось открыть файл: " + path);
-
-                cout << file.rdbuf();
-                continue;
-            }
-
-            if (line.rfind("windows информация", 0) == 0) {
-                requireModule("Windows");
-#ifdef _WIN32
-                cout << "Операционная система: Windows\n";
-                cout << "Архитектура: "
-                     << (sizeof(void*) == 8 ? "64-bit" : "32-bit") << '\n';
-#else
-                cout << "Windows API недоступен на этой платформе.\n";
-#endif
-                continue;
-            }
-
-            throw runtime_error("Неизвестная команда: " + line);
+        // Падение
+        if (player.y < -15) {
+            resetPlayer();
         }
     }
 
+    void drawWorld() {
+        DrawPlane(
+            {0, -2, 0},
+            {100, 100},
+            DARKGRAY
+        );
+
+        for (const Block& p : platforms) {
+            DrawCubeV(p.position, p.size, GREEN);
+            DrawCubeWiresV(p.position, p.size, DARKGREEN);
+        }
+
+        for (const Block& h : hazards) {
+            DrawCubeV(h.position, h.size, RED);
+            DrawCubeWiresV(h.position, h.size, MAROON);
+        }
+
+        DrawCubeV(finish.position, finish.size, GOLD);
+        DrawCubeWiresV(finish.position, finish.size, ORANGE);
+    }
+
+    void gameLoop() {
+        InitWindow(1280, 720, title.c_str());
+
+        SetTargetFPS(60);
+        SetExitKey(KEY_NULL);
+
+        EnableCursor();
+
+        Camera3D camera = {};
+        camera.position = {0, 1, 2};
+        camera.target = {0, 1, -1};
+        camera.up = {0, 1, 0};
+        camera.fovy = 75;
+        camera.projection = CAMERA_PERSPECTIVE;
+
+        while (!WindowShouldClose()) {
+            float dt = GetFrameTime();
+
+            if (dt > 0.05f)
+                dt = 0.05f;
+
+            update(dt);
+
+            float yawRad = yaw * DEG2RAD;
+            float pitchRad = pitch * DEG2RAD;
+
+            // Камера от первого лица
+            camera.position = {
+                player.x,
+                player.y + 0.35f,
+                player.z
+            };
+
+            camera.target = {
+                player.x + sinf(yawRad) * cosf(pitchRad),
+                player.y + 0.35f + sinf(pitchRad),
+                player.z - cosf(yawRad) * cosf(pitchRad)
+            };
+
+            BeginDrawing();
+            ClearBackground({20, 22, 35, 255});
+
+            BeginMode3D(camera);
+            drawWorld();
+            EndMode3D();
+
+            DrawText(title.c_str(), 20, 20, 28, WHITE);
+            DrawText("WASD - MOVE", 20, 60, 18, LIGHTGRAY);
+            DrawText("SPACE - JUMP", 20, 85, 18, LIGHTGRAY);
+            DrawText("SHIFT - SPRINT", 20, 110, 18, LIGHTGRAY);
+
+            DrawText(
+                TextFormat("FALLS: %i", deaths),
+                20, 145, 20, YELLOW
+            );
+
+            if (!mouseCaptured && !won) {
+                DrawRectangle(
+                    390, 320, 500, 60,
+                    {0, 0, 0, 180}
+                );
+
+                DrawText(
+                    "CLICK TO CAPTURE MOUSE",
+                    430, 337, 25, WHITE
+                );
+            }
+
+            // Прицел
+            DrawLine(
+                632, 360, 648, 360,
+                WHITE
+            );
+            DrawLine(
+                640, 352, 640, 368,
+                WHITE
+            );
+
+            if (won) {
+                DrawRectangle(
+                    0, 0, 1280, 720,
+                    {0, 0, 0, 170}
+                );
+
+                DrawText(
+                    "LEVEL COMPLETE!",
+                    350, 280, 55, GOLD
+                );
+
+                DrawText(
+                    "Press ESC to release mouse",
+                    420, 355, 25, WHITE
+                );
+            }
+
+            EndDrawing();
+        }
+
+        EnableCursor();
+        CloseWindow();
+    }
+
 public:
-    void run(const string& filename) {
-        ifstream file(filename, ios::binary);
+    void run(const std::string& filename) {
+        loadScript(filename);
 
-        if (!file)
-            throw runtime_error("Не удалось открыть файл: " + filename);
+        std::cout << "MONTE v0.4\n";
+        std::cout << "Игра: " << title << '\n';
+        std::cout << "Запуск 3D-движка...\n";
 
-        stringstream buffer;
-        buffer << file.rdbuf();
-
-        cout << "MONTE v0.3\n";
-        cout << "Запуск программы...\n\n";
-
-        execute(buffer.str());
-
-        cout << "\nПрограмма завершена.\n";
+        gameLoop();
     }
 };
 
 int main(int argc, char* argv[]) {
+#ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
+#endif
 
     if (argc < 2) {
-        cout << "MONTE v0.3\n";
-        cout << "Использование: monte.exe файл.mtx\n";
+        std::cout << "MONTE v0.4\n";
+        std::cout << "Использование: monte.exe game.mtx\n";
         return 0;
     }
 
     try {
-        Monte monte;
-        monte.run(argv[1]);
+        MonteGame game;
+        game.run(argv[1]);
     }
-    catch (const exception& e) {
-        cerr << "\nОшибка MONTE: " << e.what() << '\n';
+    catch (const std::exception& e) {
+        std::cerr << "Ошибка MONTE: " << e.what() << '\n';
         return 1;
     }
 
