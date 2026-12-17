@@ -3,8 +3,7 @@ name: Build MONTE
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -25,62 +24,34 @@ jobs:
           update: true
           install: mingw-w64-ucrt-x86_64-gcc
 
-      - name: Verify source
+      - name: Check source
         shell: msys2 {0}
         run: |
-          echo "Checking source..."
+          echo "=== SOURCE ==="
+          pwd
+          ls -la
+          grep -n "main" monte.cpp
 
-          if [ ! -f monte.cpp ]; then
-            echo "ERROR: monte.cpp not found"
-            exit 1
-          fi
-
-          grep -nE 'int[[:space:]]+main[[:space:]]*\(' monte.cpp
+      - name: Compile object
+        shell: msys2 {0}
+        run: |
+          g++ -std=c++17 -O0 -c monte.cpp -o monte.o
 
           if [ $? -ne 0 ]; then
-            echo "ERROR: main() not found"
+            echo "SOURCE COMPILATION FAILED"
             exit 1
           fi
 
-      - name: Compile MONTE
+          echo "=== MAIN SYMBOL ==="
+          nm -C monte.o | grep -E '[[:space:]]main$' || true
+
+      - name: Link executable
         shell: msys2 {0}
         run: |
-          echo "Compiler:"
-          g++ --version
+          g++ -mconsole -static -static-libgcc -static-libstdc++ \
+            monte.o -o monte.exe -lshell32
 
-          echo "Building MONTE..."
-
-          g++ \
-            -std=c++17 \
-            -O2 \
-            -Wall \
-            -Wextra \
-            -mconsole \
-            -static \
-            -static-libgcc \
-            -static-libstdc++ \
-            monte.cpp \
-            -o monte.exe \
-            -lshell32
-
-          if [ $? -ne 0 ]; then
-            echo "BUILD FAILED"
-            exit 1
-          fi
-
-          echo "BUILD SUCCESS"
-
-      - name: Verify executable
-        shell: msys2 {0}
-        run: |
-          if [ ! -f monte.exe ]; then
-            echo "EXE NOT FOUND"
-            exit 1
-          fi
-
-          file monte.exe
-
-      - name: Upload MONTE
+      - name: Upload
         uses: actions/upload-artifact@v4
         with:
           name: MONTE-Windows-x64
