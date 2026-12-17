@@ -1,8 +1,10 @@
+
 name: Build MONTE
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
@@ -14,8 +16,28 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Checkout repository
+      - name: Download repository
         uses: actions/checkout@v4
+
+      - name: Show source information
+        shell: pwsh
+        run: |
+          Write-Host "BRANCH:"
+          git branch --show-current
+
+          Write-Host "COMMIT:"
+          git rev-parse --short HEAD
+
+          Write-Host "MONTE FILES:"
+          Get-ChildItem -Path . -Filter monte.cpp -Recurse |
+            ForEach-Object { Write-Host $_.FullName }
+
+          if (!(Test-Path "monte.cpp")) {
+            throw "monte.cpp was not found in repository root"
+          }
+
+          Write-Host "PARSER SIGNATURES:"
+          Select-String -Path "monte.cpp" -Pattern "bool match|consume\(TokenType"
 
       - name: Setup MSYS2
         uses: msys2/setup-msys2@v2
@@ -27,9 +49,23 @@ jobs:
       - name: Compile MONTE
         shell: msys2 {0}
         run: |
-          g++ monte.cpp -std=c++17 -O2 -Wall -Wextra -o monte.exe -lshell32
+          g++ monte.cpp \
+            -std=c++17 \
+            -O2 \
+            -Wall \
+            -Wextra \
+            -static \
+            -static-libgcc \
+            -static-libstdc++ \
+            -o monte.exe \
+            -lshell32
 
-      - name: Upload MONTE executable
+      - name: Test executable
+        shell: msys2 {0}
+        run: |
+          ./monte.exe
+
+      - name: Upload MONTE
         uses: actions/upload-artifact@v4
         with:
           name: MONTE-Windows-x64
